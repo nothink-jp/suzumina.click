@@ -44,7 +44,7 @@ vi.mock("../../../services/price-history", () => ({
 }));
 
 vi.mock("../../../services/dlsite/work-id-collector", () => ({
-	collectWorkIdsForProduction: vi.fn(),
+	collectWorkListingForProduction: vi.fn(),
 }));
 
 vi.mock("../../../services/dlsite/dlsite-firestore", () => ({
@@ -86,7 +86,12 @@ const logger = vi.mocked(await import("../../../shared/logger"));
 const { computeDueWorkIds, resolveCycleInfo } = await import("../run-unified-data-collection");
 const { FUNCTION_RUN_BUDGET, JOB_RUN_BUDGET } = await import("../process-batch");
 const { bulkCheckPriceHistoryExistsToday } = await import("../../../services/price-history");
-const { collectWorkIdsForProduction } = await import("../../../services/dlsite/work-id-collector");
+const { collectWorkListingForProduction } = await import(
+	"../../../services/dlsite/work-id-collector"
+);
+
+/** 収集の結果（価格の情報は読めなかった扱い＝空）を作る */
+const collected = (workIds: string[]) => ({ workIds, listings: new Map() });
 const { getExistingWorksMap } = await import("../../../services/dlsite/dlsite-firestore");
 const { batchFetchIndividualInfo } = await import(
 	"../../../services/dlsite/individual-info-api-client"
@@ -355,7 +360,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 	});
 
 	it("新規サイクルで全件newの場合、収集した作品を全件取得・処理して正常完了する", async () => {
-		vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+		vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 		vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 			results: new Map([
 				["RJ001", makeApiResponse("RJ001")],
@@ -366,7 +371,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 		await fetchDLsiteUnifiedData(pubsubEvent());
 
-		expect(collectWorkIdsForProduction).toHaveBeenCalledTimes(1);
+		expect(collectWorkListingForProduction).toHaveBeenCalledTimes(1);
 		expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ001", "RJ002"], expect.any(Object));
 		expect(processBatchUnifiedDLsiteData).toHaveBeenCalled();
 		// 完走後、batchProcessingModeがfalseへ戻される（finalizeCompletedProcessing）
@@ -376,7 +381,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 	});
 
 	it("既存作品の取得に失敗したら、どの作品も処理・書き込みせず run を失敗にする（SPR-346）", async () => {
-		vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+		vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 		vi.mocked(getExistingWorksMap).mockRejectedValue(new Error("既存作品データの取得に失敗"));
 
 		await fetchDLsiteUnifiedData(pubsubEvent());
@@ -399,7 +404,9 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				} as WorkDocument,
 			],
 		]);
-		vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ_NEW", "RJ_STABLE_SKIP"]);
+		vi.mocked(collectWorkListingForProduction).mockResolvedValue(
+			collected(["RJ_NEW", "RJ_STABLE_SKIP"]),
+		);
 		vi.mocked(getExistingWorksMap).mockResolvedValue(existingWorksMap);
 		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set(["RJ_STABLE_SKIP"]));
 		vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
@@ -424,7 +431,9 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				} as WorkDocument,
 			],
 		]);
-		vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ_NEW", "RJ_STABLE_SKIP"]);
+		vi.mocked(collectWorkListingForProduction).mockResolvedValue(
+			collected(["RJ_NEW", "RJ_STABLE_SKIP"]),
+		);
 		vi.mocked(getExistingWorksMap).mockResolvedValue(existingWorksMap);
 		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set(["RJ_STABLE_SKIP"]));
 		vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
@@ -460,12 +469,12 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 		await fetchDLsiteUnifiedData(pubsubEvent());
 
-		expect(collectWorkIdsForProduction).not.toHaveBeenCalled();
+		expect(collectWorkListingForProduction).not.toHaveBeenCalled();
 		expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ001"], expect.any(Object));
 	});
 
 	it("作品ID収集が失敗した場合、runを中断しエラーを記録する（例外を投げない）", async () => {
-		vi.mocked(collectWorkIdsForProduction).mockRejectedValue(new Error("scrape failed"));
+		vi.mocked(collectWorkListingForProduction).mockRejectedValue(new Error("scrape failed"));
 
 		await expect(fetchDLsiteUnifiedData(pubsubEvent())).resolves.toBeUndefined();
 
@@ -474,7 +483,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 	describe("レート制限（SPR-408）", () => {
 		it("429 で打ち切られたら cursor を進めずに中断し、alert 付きの WARN を出す", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -505,7 +514,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("1件も取れずに打ち切られても「APIレスポンスなし」（全面停止アラートの契約）は出さない", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map(),
 				failedWorkIds: [],
@@ -526,7 +535,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 	describe("API 取得の締め切り（SPR-319）", () => {
 		it("取得に run 起動時刻 + 520秒 の締め切りを渡す", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -541,7 +550,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("締め切りで打ち切られたら cursor を進めずに中断し、レート制限のアラートは出さない", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -574,7 +583,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 	describe("runUnifiedDataCollectionWithReport（Functions と Jobs が共有する本体。SPR-415）", () => {
 		it("成功したら true を返し、開始ログに起動元の情報を載せる（重複配信の判定は通らない）", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -606,7 +615,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("mode が weekly_full_sweep なら週次フルスイープとして走らせる", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -626,7 +635,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("run が失敗したら false を返す（例外は投げない。Jobs は終了コードに使う）", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockRejectedValue(new Error("scrape failed"));
+			vi.mocked(collectWorkListingForProduction).mockRejectedValue(new Error("scrape failed"));
 
 			await expect(
 				runUnifiedDataCollectionWithReport({
@@ -653,7 +662,9 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("Retry-After のぶん待ち、取れていない作品だけを取り直して、サイクルを完了する", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002", "RJ003"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(
+				collected(["RJ001", "RJ002", "RJ003"]),
+			);
 			vi.mocked(batchFetchIndividualInfo)
 				.mockResolvedValueOnce({
 					results: new Map([["RJ001", makeApiResponse("RJ001")]]),
@@ -710,7 +721,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("Retry-After が無ければ既定の 300 秒、短すぎれば下限の 30 秒を待つ", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo)
 				.mockResolvedValueOnce({
 					results: new Map(),
@@ -742,7 +753,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("取り直した数件が全部 取得失敗でも「APIレスポンスなし」（全面停止アラートの契約）は出さない", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 			vi.mocked(batchFetchIndividualInfo)
 				.mockResolvedValueOnce({
 					results: new Map([["RJ001", makeApiResponse("RJ001")]]),
@@ -776,7 +787,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("待つ時間が残っていなければ、cursor を進めずに正常終了する（続きは次の実行）", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 			vi.mocked(batchFetchIndividualInfo)
 				.mockResolvedValueOnce({
 					results: new Map(),
@@ -827,7 +838,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("全件が取得失敗の run は、試した件数（apiCalls）があっても worksFetched は 0（進捗に数えない）", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001", "RJ002"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map(),
 				failedWorkIds: ["RJ001", "RJ002"],
@@ -843,7 +854,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("Functions の予算では待たない（1 回で打ち切り、alert 付きの WARN を出す）", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map(),
 				failedWorkIds: [],
@@ -883,7 +894,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		};
 
 		it("印を取ってから走り、終わったら自分の印を消す", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -910,7 +921,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 			await expect(runUnifiedDataCollectionWithReport(functionRun)).resolves.toBe(true);
 
-			expect(collectWorkIdsForProduction).not.toHaveBeenCalled();
+			expect(collectWorkListingForProduction).not.toHaveBeenCalled();
 			expect(logger.info).not.toHaveBeenCalledWith("統合データ収集開始", expect.anything());
 			expect(logger.warn).toHaveBeenCalledWith(
 				"別の実行が進行中のため統合データ収集をスキップ",
@@ -928,7 +939,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				runUnifiedDataCollectionWithReport({ ...functionRun, mode: WEEKLY_FULL_SWEEP_MODE }),
 			).resolves.toBe(true);
 
-			expect(collectWorkIdsForProduction).not.toHaveBeenCalled();
+			expect(collectWorkListingForProduction).not.toHaveBeenCalled();
 			expect(updateMock).toHaveBeenCalledWith({ pendingFullSweep: true });
 		});
 
@@ -942,7 +953,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 
 		it("run が失敗しても印は消す", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockRejectedValue(new Error("scrape failed"));
+			vi.mocked(collectWorkListingForProduction).mockRejectedValue(new Error("scrape failed"));
 			transactionMock.get.mockResolvedValueOnce({ exists: false }).mockResolvedValueOnce({
 				exists: true,
 				data: () => ({ runLock: { holder: "message-1", expiresAt: { toMillis: () => 0 } } }),
@@ -958,7 +969,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 	describe("重複配信（SPR-368）", () => {
 		it("初めて見る event.id なら記録してから run を走らせ、開始ログに eventId を出す", async () => {
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -974,7 +985,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				"統合データ収集開始",
 				expect.objectContaining({ eventId: "message-new" }),
 			);
-			expect(collectWorkIdsForProduction).toHaveBeenCalledTimes(1);
+			expect(collectWorkListingForProduction).toHaveBeenCalledTimes(1);
 		});
 
 		it("記録済みの event.id なら run を走らせず、開始ログも出さずに正常終了する（= ack）", async () => {
@@ -984,7 +995,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				fetchDLsiteUnifiedData(pubsubEvent(undefined, "message-dup")),
 			).resolves.toBeUndefined();
 
-			expect(collectWorkIdsForProduction).not.toHaveBeenCalled();
+			expect(collectWorkListingForProduction).not.toHaveBeenCalled();
 			expect(getMetadataMock).not.toHaveBeenCalled();
 			expect(logger.info).not.toHaveBeenCalledWith("統合データ収集開始", expect.anything());
 			expect(logger.warn).toHaveBeenCalledWith(
@@ -995,7 +1006,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 
 		it("重複の判定が失敗したら、判定せずに run を走らせる（fail-open・週次フルスイープを消さない）", async () => {
 			runTransactionMock.mockRejectedValueOnce(new Error("ABORTED: too much contention"));
-			vi.mocked(collectWorkIdsForProduction).mockResolvedValue(["RJ001"]);
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
 				failedWorkIds: [],
@@ -1016,7 +1027,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				"統合データ収集開始",
 				expect.objectContaining({ eventId: "message-1", 週次フルスイープ: true }),
 			);
-			expect(collectWorkIdsForProduction).toHaveBeenCalledTimes(1);
+			expect(collectWorkListingForProduction).toHaveBeenCalledTimes(1);
 			// catch-all（isInProgress=false / lastError の書き込み）には入らない
 			expect(updateMock).not.toHaveBeenCalledWith(
 				expect.objectContaining({ lastError: expect.any(String) }),

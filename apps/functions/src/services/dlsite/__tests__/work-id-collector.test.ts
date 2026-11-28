@@ -36,7 +36,7 @@ vi.mock("../dlsite-ajax-fetcher", () => {
 	};
 });
 
-import { collectAllWorkIds, collectWorkIdsForProduction } from "../work-id-collector";
+import { collectAllWorkIds, collectWorkListingForProduction } from "../work-id-collector";
 
 // モックの参照を取得
 const ajaxFetcherMock = vi.mocked(await import("../dlsite-ajax-fetcher"));
@@ -307,14 +307,16 @@ describe("work-id-collector", () => {
 		});
 	});
 
-	describe("collectWorkIdsForProduction", () => {
+	describe("collectWorkListingForProduction", () => {
 		it("本番用の効率的な収集を行う", async () => {
 			mockFetchDLsiteAjaxResult.mockResolvedValue(sampleAjaxResult);
 			mockIsLastPageFromPageInfo.mockReturnValue(true);
 
-			const result = await collectWorkIdsForProduction();
+			const result = await collectWorkListingForProduction();
 
-			expect(result).toEqual(expect.arrayContaining(["RJ258750", "RJ261600"]));
+			expect(result.workIds).toEqual(expect.arrayContaining(["RJ258750", "RJ261600"]));
+			// サンプルの HTML には価格が無いので、価格の情報は読めない（空）
+			expect(result.listings.size).toBe(0);
 			// 本番用では詳細ログは無効
 			expect(mockFetchDLsiteAjaxResult).toHaveBeenCalledWith(1);
 		});
