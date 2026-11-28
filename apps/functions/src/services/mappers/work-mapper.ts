@@ -54,7 +54,7 @@ function toWork(raw: DLsiteApiResponse): WorkDocument {
 		highResImageUrl: extractHighResImageUrl(raw),
 
 		// === 価格・評価情報 ===
-		price: toPrice(raw) || { current: 0, currency: "JPY" },
+		price: toPrice(raw),
 		rating: toRating(raw),
 
 		// === クリエイター情報 ===
@@ -123,7 +123,7 @@ function toWork(raw: DLsiteApiResponse): WorkDocument {
  * （再適用すると二重割引になる。価格履歴で実際に発生した: RJ01414353）。
  * セール中は current=price / original=official_price とし、割引率は計算せず API 値をそのまま使う。
  */
-function toPrice(raw: DLsiteApiResponse): PriceInfo | undefined {
+function toPrice(raw: DLsiteApiResponse): PriceInfo {
 	const current = raw.price ?? 0;
 	const basePrice: PriceInfo = {
 		current,
@@ -306,7 +306,7 @@ function extractUrlFromImageField(value: unknown): string | undefined {
 	}
 
 	// オブジェクトの場合
-	if (typeof value === "object" && value !== null) {
+	if (typeof value === "object") {
 		const obj = value as ImageObject;
 		if (obj.url && typeof obj.url === "string") {
 			return normalizeUrl(obj.url);
