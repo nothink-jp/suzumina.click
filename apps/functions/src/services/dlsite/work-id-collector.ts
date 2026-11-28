@@ -110,28 +110,17 @@ function extractWithMainPattern(html: string): Set<string> {
 }
 
 /**
- * HTMLから作品IDを抽出
+ * HTMLから作品IDを抽出（メインパターン → 0 件ならフォールバックパターン）
  *
  * @param html - 抽出対象のHTML
- * @param useMainPattern - メインパターンを試行するか
  * @param enableDetailedLogging - 詳細ログを出力するか
  * @returns 抽出された作品IDのSet
  */
-function extractWorkIdsFromHtml(
-	html: string,
-	useMainPattern = true,
-	enableDetailedLogging = false,
-): Set<string> {
-	let allMatches = new Set<string>();
+function extractWorkIdsFromHtml(html: string, enableDetailedLogging = false): Set<string> {
+	let allMatches = extractWithMainPattern(html);
 
-	// メインパターンの試行
-	if (useMainPattern) {
-		allMatches = extractWithMainPattern(html);
-	}
-
-	// フォールバックパターン（メインパターンが失敗した場合 or 直接指定）
 	if (allMatches.size === 0) {
-		if (useMainPattern && enableDetailedLogging) {
+		if (enableDetailedLogging) {
 			logger.debug("検索結果コンテナが見つからないため、代替パターンを使用");
 		}
 
@@ -183,7 +172,7 @@ async function processSinglePage(
 	}
 
 	// 作品ID抽出
-	const pageWorkIds = extractWorkIdsFromHtml(ajaxResult.search_result, true, enableDetailedLogging);
+	const pageWorkIds = extractWorkIdsFromHtml(ajaxResult.search_result, enableDetailedLogging);
 
 	if (pageWorkIds.size === 0) {
 		logger.info(`ページ ${pageNumber}: 作品が見つかりません。収集完了`);

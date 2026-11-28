@@ -64,7 +64,6 @@ export function fromServerModel(data: FirestoreServerVideoData): Record<string, 
 		try {
 			// Firestoreのタイムスタンプからの変換
 			if (
-				timestamp &&
 				typeof timestamp === "object" &&
 				"toDate" in timestamp &&
 				typeof timestamp.toDate === "function"

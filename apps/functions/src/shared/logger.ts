@@ -65,7 +65,7 @@ function formatConsoleAdditionalInfo(optionsOrError: unknown): string {
 		return errorInfo;
 	}
 
-	if (typeof optionsOrError === "object" && optionsOrError !== null) {
+	if (typeof optionsOrError === "object") {
 		const formatted = JSON.stringify(optionsOrError, errorReplacer, 2);
 		return `\n  Data: ${formatted}`;
 	}

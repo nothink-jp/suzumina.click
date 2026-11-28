@@ -24,7 +24,7 @@ export function encodeValue(value: unknown): Encoded {
 		return { __type__: "bytes", base64: value.toString("base64") };
 	}
 	// DocumentReference は path を持つ（循環参照を避けるため構造はたどらない）
-	if (typeof value === "object" && value !== null && "path" in value && "firestore" in value) {
+	if (typeof value === "object" && "path" in value && "firestore" in value) {
 		return { __type__: "ref", path: (value as { path: string }).path };
 	}
 	if (Array.isArray(value)) {

@@ -38,7 +38,7 @@ export function convertToCirclePlainObject(
 	const convertTimestampToISOString = (timestamp: unknown): string | null => {
 		if (!timestamp) return null;
 		// Firestore Timestampの場合
-		if (timestamp && typeof timestamp === "object" && "toDate" in timestamp) {
+		if (typeof timestamp === "object" && "toDate" in timestamp) {
 			const timestampObj = timestamp as { toDate: () => Date };
 			if (typeof timestampObj.toDate === "function") {
 				return timestampObj.toDate().toISOString();
