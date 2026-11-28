@@ -18,7 +18,11 @@ import {
 	getDlsiteReadMetrics,
 	resetDlsiteReadMetrics,
 } from "../../services/dlsite/dlsite-read-metrics";
-import { collectWorkIdsForProduction } from "../../services/dlsite/work-id-collector";
+import {
+	compareListingWithStored,
+	type SearchListingItem,
+} from "../../services/dlsite/search-listing";
+import { collectWorkListingForProduction } from "../../services/dlsite/work-id-collector";
 import { orderNewWorksFirst } from "../../services/dlsite/work-ordering";
 import {
 	classifyAndFilterStableTier,
@@ -442,6 +446,31 @@ async function executeBatchLoop(
 }
 
 /**
+ * 検索結果から読めた価格・割引率を works の保存値と比べ、件数をログに出す（SPR-418・観測のみ）
+ *
+ * **due-set には使っていない。** 検索結果で価格の変更とセールの開始・終了を見つけられるかを、
+ * 本番（東京・全ページ）で確かめるための観測。`changed` は「個別に取り直す候補」、`unreadable` は
+ * 「HTML から価格が読めなかった作品」。`unreadable` が多い回は、HTML の形が変わった疑いがある。
+ */
+function logListingComparison(
+	workIds: string[],
+	listings: Map<string, SearchListingItem>,
+	existingWorksMap: Map<string, WorkDocument>,
+): void {
+	const comparison = compareListingWithStored(workIds, listings, existingWorksMap);
+	logger.info("DLsite 検索結果と保存値の比較", {
+		collected: workIds.length,
+		listingRead: listings.size,
+		unchanged: comparison.unchangedIds.length,
+		changed: comparison.changedIds.length,
+		unreadable: comparison.unreadableIds.length,
+		new: comparison.newIds.length,
+		changedSample: comparison.changedIds.slice(0, 5),
+		unreadableSample: comparison.unreadableIds.slice(0, 5),
+	});
+}
+
+/**
  * 新規バッチ処理の準備
  *
  * SPR-225 Stage 3a: 既存 works を読み、新作（`works` 不在）をサイクル先頭へ並べ替える。
@@ -467,9 +496,10 @@ async function prepareNewBatchProcessing(
 	// scrape 失敗時は stale な一覧でサイクルを回すより run を中断する方が安全。
 	// 次の定期実行が自然なリトライになる（SPR-232: region 等価性の確認を経て asset fallback を撤去）。
 	let currentWorkIds: string[];
+	let listings: Map<string, SearchListingItem>;
 	try {
 		logger.info("作品ID収集を開始します...");
-		currentWorkIds = await collectWorkIdsForProduction();
+		({ workIds: currentWorkIds, listings } = await collectWorkListingForProduction());
 		logger.info(`作品ID収集完了: ${currentWorkIds.length}件`);
 	} catch (error) {
 		logger.error("作品ID収集エラー: この run を中断します（次の定期実行でリトライ）", {
@@ -497,6 +527,7 @@ async function prepareNewBatchProcessing(
 
 	// 既存 works を取得し、ティア差分でdue-setを絞り込んでから新作を先頭へ並べ替える（fast-lane）。
 	const existingWorksMap = await getExistingWorksMap(currentWorkIds);
+	logListingComparison(currentWorkIds, listings, existingWorksMap);
 	const { dueWorkIds, tiered } = await computeDueWorkIds(
 		currentWorkIds,
 		existingWorksMap,

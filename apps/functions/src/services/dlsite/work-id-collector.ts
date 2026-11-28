@@ -12,6 +12,7 @@ import {
 	isLastPageFromPageInfo,
 	validateAjaxHtmlContent,
 } from "./dlsite-ajax-fetcher";
+import { parseSearchListing, type SearchListingItem } from "./search-listing";
 
 // 設定を取得
 const config = getDLsiteConfig();
@@ -38,6 +39,11 @@ export interface WorkIdCollectionResult {
 	totalPages: number;
 	/** DLsiteが報告する総作品数 */
 	totalCount: number;
+	/**
+	 * 検索結果から読めた、作品ごとの価格と割引率（SPR-418）。
+	 * 読めなかった作品は入っていない（`workIds` にはあるが、ここには無い）。
+	 */
+	listings: Map<string, SearchListingItem>;
 }
 
 /**
@@ -140,6 +146,7 @@ function extractWorkIdsFromHtml(
  */
 interface PageProcessingResult {
 	workIds: string[];
+	listings: Map<string, SearchListingItem>;
 	totalCount?: number;
 	shouldContinue: boolean;
 }
@@ -158,6 +165,7 @@ async function processSinglePage(
 	const ajaxResult = await fetchDLsiteAjaxResult(pageNumber);
 	const result: PageProcessingResult = {
 		workIds: [],
+		listings: new Map(),
 		shouldContinue: true,
 	};
 
@@ -184,6 +192,7 @@ async function processSinglePage(
 	}
 
 	result.workIds = Array.from(pageWorkIds);
+	result.listings = parseSearchListing(ajaxResult.search_result);
 
 	// 最終ページ判定
 	if (isLastPageFromPageInfo(ajaxResult.page_info, pageNumber)) {
@@ -210,6 +219,7 @@ export async function collectAllWorkIds(
 	} = options;
 
 	const allWorkIds: string[] = [];
+	const listings = new Map<string, SearchListingItem>();
 	let currentPage = 1;
 	let totalCount = 0;
 
@@ -226,6 +236,9 @@ export async function collectAllWorkIds(
 
 			// 作品IDを追加
 			allWorkIds.push(...pageResult.workIds);
+			for (const [workId, item] of pageResult.listings) {
+				listings.set(workId, item);
+			}
 
 			// 継続判定
 			if (!pageResult.shouldContinue) {
@@ -264,18 +277,21 @@ export async function collectAllWorkIds(
 		workIds: uniqueWorkIds,
 		totalPages: currentPage - 1,
 		totalCount,
+		listings,
 	};
 }
 
 /**
- * Cloud Functions用の効率的作品ID収集
+ * 本番の取り込み用の収集（作品 ID と、検索結果から読めた価格・割引率）
  * endpoints/dlsite の新規サイクル準備（prepareNewBatchProcessing）から呼ばれる
  */
-export async function collectWorkIdsForProduction(): Promise<string[]> {
-	const result = await collectAllWorkIds({
+export async function collectWorkListingForProduction(): Promise<
+	Pick<WorkIdCollectionResult, "workIds" | "listings">
+> {
+	const { workIds, listings } = await collectAllWorkIds({
 		enableDetailedLogging: false,
-		maxPages: 50, // Cloud Functions では効率重視
+		maxPages: 50,
 	});
 
-	return result.workIds;
+	return { workIds, listings };
 }
