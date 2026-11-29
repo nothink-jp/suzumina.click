@@ -821,12 +821,17 @@ resource "google_monitoring_alert_policy" "dlsite_schema_drift" {
   ]
 }
 
-# ログベースメトリクス - 検索結果から価格が読めなかった run（SPR-418）
+# ログベースメトリクス - 検索結果から価格がまとまって読めなかった run（SPR-418）
 # 作品 ID の収集で取る検索結果の HTML から、作品ごとの価格と割引率を読んでいる
-# （apps/functions/src/services/dlsite/search-listing.ts）。読めなかった作品が 1 件でもあった run を数える
+# （apps/functions/src/services/dlsite/search-listing.ts）。価格が読めなかった作品が 10 件以上あった run を数える
 # （ログ「DLsite 検索結果と保存値の比較」の unreadable＝価格が読めなかった作品の件数）。
 # 読めない作品は「個別に取り直す」側に倒すので、取り込みは止まらない。ただし DLsite が HTML の形を変えると
-# 全件が読めなくなり、全件を個別に取り直し続けることになる。パーサの直しどきを知るためのメトリクス。
+# 一部または全件が読めなくなり、その作品を個別に取り直し続けることになる。パーサの直しどきを知るためのメトリクス。
+#
+# 下限の 10 件: カード 1〜数枚だけ形が違う場合には数えず、1 ページ（100 件）の一部でも崩れたら数える、という線。
+# 本番の最初の 9 run は unreadable が 0 件だったので、実測にもとづく値ではない。少数の unreadable が出はじめたら、
+# ログの unreadableSample を見て決め直す。値を持つ DISTRIBUTION にしなかったのは、知りたいのが「直しどき」だけで、
+# 下限はこのフィルタを書き換えれば変えられるため（フィルタの変更は in-place の更新で、メトリクスは作り直されない）。
 # アラートは、このメトリクスが Cloud Monitoring に反映されたあと、別の apply で足す（同じ apply だと失敗する＝SPR-409）。
 resource "google_logging_metric" "dlsite_listing_unreadable" {
   name    = "dlsite_listing_unreadable"
@@ -835,7 +840,7 @@ resource "google_logging_metric" "dlsite_listing_unreadable" {
   filter = <<-EOT
     ${local.dlsite_log_source_filter}
     jsonPayload.message="DLsite 検索結果と保存値の比較"
-    jsonPayload.unreadable>0
+    jsonPayload.unreadable>=10
   EOT
 
   metric_descriptor {
