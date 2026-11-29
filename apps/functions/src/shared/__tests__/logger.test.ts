@@ -198,6 +198,22 @@ describe("logger", () => {
 			expect(parsed.context.error.cause.stack).toContain("Error: root cause");
 		});
 
+		it("cause の連鎖が循環していても落ちず、循環した先は [Circular] にすること", () => {
+			const a = new Error("a");
+			const b = new Error("b", { cause: a });
+			a.cause = b;
+			const self = new Error("self");
+			self.cause = self;
+
+			logger.error("x", { context: { error: a, self } });
+
+			const parsed = JSON.parse(mockConsoleLog.mock.calls[0]![0]);
+
+			expect(parsed.context.error.cause.message).toBe("b");
+			expect(parsed.context.error.cause.cause).toBe("[Circular]");
+			expect(parsed.context.self.cause).toBe("[Circular]");
+		});
+
 		it("Error のオブジェクト値プロパティ（GaxiosError の config 等）は出力しないこと", () => {
 			const testError = Object.assign(new Error("request failed"), {
 				status: 403,

@@ -91,6 +91,15 @@ describe("parseSearchListing", () => {
 		expect(listings.get("RJ000005")?.price).toBe(880);
 	});
 
+	it("現在の価格が読めないときに、割引前の価格（strike）を現在の価格として読まない", () => {
+		const html = listingItem({ workId: "RJ000006", originalPrice: "220" }).replace(
+			'<span class="strike',
+			'<span class="work_price  "><span class="work_price_parts"></span></span>\n<span class="strike',
+		);
+
+		expect(parseSearchListing(html).has("RJ000006")).toBe(false);
+	});
+
 	it("作品の区切りが無い HTML では、何も読まない", () => {
 		expect(parseSearchListing('<div id="search_result_list"></div>').size).toBe(0);
 	});

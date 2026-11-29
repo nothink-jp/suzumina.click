@@ -25,9 +25,15 @@ interface LogOptions {
  * Error の message / stack は列挙不可のため、そのまま JSON.stringify すると `{}` に潰れる（SPR-347）。
  * 列挙可能な独自プロパティは**プリミティブ値だけ**残す（Firestore / gRPC の `code` 等。bigint は JSON.stringify が throw するので除く）。
  * オブジェクト値は写さない: GaxiosError の `config` は `params.key`（YouTube API キー）を含み、
- * `response` は巨大・循環参照になり得るため。`cause` は Error のときだけ replacer の再帰で展開される。
+ * `response` は巨大・循環参照になり得るため。`cause` は Error のときだけここで再帰的に展開する。
+ * cause の連鎖が循環していると（`a.cause = b; b.cause = a`）展開のたびに新しいオブジェクトになり
+ * JSON.stringify の循環検知が効かないので、連鎖上で既に見た Error は `"[Circular]"` にする。
  */
-function serializeError(error: Error): Record<string, unknown> {
+function serializeError(
+	error: Error,
+	seen: ReadonlySet<Error> = new Set(),
+): Record<string, unknown> {
+	const chain = new Set(seen).add(error);
 	const primitiveProps = Object.fromEntries(
 		Object.entries(error).filter(
 			([, value]) => value === null || (typeof value !== "object" && typeof value !== "bigint"),
@@ -38,7 +44,9 @@ function serializeError(error: Error): Record<string, unknown> {
 		message: error.message,
 		name: error.name,
 		stack: error.stack,
-		...(error.cause instanceof Error && { cause: error.cause }),
+		...(error.cause instanceof Error && {
+			cause: chain.has(error.cause) ? "[Circular]" : serializeError(error.cause, chain),
+		}),
 	};
 }
 

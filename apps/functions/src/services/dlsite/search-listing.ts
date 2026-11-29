@@ -25,8 +25,12 @@ export interface SearchListingItem {
 
 /** 作品 1 件ぶんの HTML の始まり。作品 ID もここから読む */
 const LISTING_ITEM_START = /data-list_item_product_id="(RJ\d{6,8})"/g;
-/** 現在の価格。クラス名が `work_price` で終わる要素（`work_price_wrap` などを除く）の中の数字 */
-const CURRENT_PRICE = /<span class="work_price\s*">[\s\S]*?class="work_price_base">([\d,]+)</;
+/**
+ * 現在の価格。クラス名が `work_price` で終わる要素（`work_price_wrap` などを除く）の中の数字。
+ * 割引前の価格（`strike`）より先で見つからなければ読まない（定価を現在の価格として読み越さない）
+ */
+const CURRENT_PRICE =
+	/<span class="work_price\s*">(?:(?!class="strike)[\s\S])*?class="work_price_base">([\d,]+)</;
 /** 割引前の価格（取り消し線） */
 const ORIGINAL_PRICE = /<span class="strike\s*">[\s\S]*?class="work_price_base">([\d,]+)</;
 /** 割引率 */
