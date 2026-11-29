@@ -27,7 +27,17 @@ interface LogOptions {
  * オブジェクト値は写さない: GaxiosError の `config` は `params.key`（YouTube API キー）を含み、
  * `response` は巨大・循環参照になり得るため。`cause` は Error のときだけ replacer の再帰で展開される。
  */
-function serializeError(error: Error): Record<string, unknown> {
+function serializeError(error: Error, seen: WeakSet<Error>): Record<string, unknown> {
+	if (seen.has(error)) {
+		return {
+			name: error.name,
+			message: error.message,
+			circularCause: true,
+		};
+	}
+
+	seen.add(error);
+
 	const primitiveProps = Object.fromEntries(
 		Object.entries(error).filter(
 			([, value]) => value === null || (typeof value !== "object" && typeof value !== "bigint"),
@@ -38,15 +48,17 @@ function serializeError(error: Error): Record<string, unknown> {
 		message: error.message,
 		name: error.name,
 		stack: error.stack,
-		...(error.cause instanceof Error && { cause: error.cause }),
+		...(error.cause instanceof Error && { cause: serializeError(error.cause, seen) }),
 	};
 }
 
 /**
  * JSON.stringify 用 replacer。payload のどの深さにある Error も {@link serializeError} で展開する
  */
-function errorReplacer(_key: string, value: unknown): unknown {
-	return value instanceof Error ? serializeError(value) : value;
+function createErrorReplacer(): (_key: string, value: unknown) => unknown {
+	const seen = new WeakSet<Error>();
+	return (_key: string, value: unknown): unknown =>
+		value instanceof Error ? serializeError(value, seen) : value;
 }
 
 /**
@@ -66,7 +78,7 @@ function formatConsoleAdditionalInfo(optionsOrError: unknown): string {
 	}
 
 	if (typeof optionsOrError === "object") {
-		const formatted = JSON.stringify(optionsOrError, errorReplacer, 2);
+		const formatted = JSON.stringify(optionsOrError, createErrorReplacer(), 2);
 		return `\n  Data: ${formatted}`;
 	}
 
