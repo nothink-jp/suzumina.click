@@ -90,8 +90,14 @@ const { collectWorkListingForProduction } = await import(
 	"../../../services/dlsite/work-id-collector"
 );
 
-/** 収集の結果（価格の情報は読めなかった扱い＝空）を作る */
-const collected = (workIds: string[]) => ({ workIds, listings: new Map() });
+/**
+ * 収集の結果を作る。`listings` を渡さなければ、価格はどの作品も読めなかった扱い（空）になる
+ * ＝既存の作品は「読めなかったので個別に取り直す」側に倒れる。
+ */
+const collected = (workIds: string[], listings: [string, { price: number }][] = []) => ({
+	workIds,
+	listings: new Map(listings),
+});
 const { getExistingWorksMap } = await import("../../../services/dlsite/dlsite-firestore");
 const { batchFetchIndividualInfo } = await import(
 	"../../../services/dlsite/individual-info-api-client"
@@ -154,6 +160,12 @@ function makeMetadata(overrides: Partial<CollectionMetadata> = {}): CollectionMe
 	} as CollectionMetadata;
 }
 
+/** volatile（リリースから 30 日以内）になる日付。computeDueWorkIds は実時刻で判定するので、実時刻から作る */
+const RECENT_RELEASE_ISO = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+
+/** 検索結果から「取り直すべき」と分かった作品が無い場合 */
+const NO_LISTING_REFETCH: ReadonlySet<string> = new Set();
+
 describe("computeDueWorkIds", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -162,7 +174,12 @@ describe("computeDueWorkIds", () => {
 
 	it("DLSITE_TIER_FILTERING_ENABLED=falseの場合、全件を対象にしtieredはnullになる", async () => {
 		process.env.DLSITE_TIER_FILTERING_ENABLED = "false";
-		const result = await computeDueWorkIds(["RJ001", "RJ002"], new Map(), false);
+		const result = await computeDueWorkIds(
+			["RJ001", "RJ002"],
+			new Map(),
+			false,
+			NO_LISTING_REFETCH,
+		);
 
 		expect(result.dueWorkIds).toEqual(["RJ001", "RJ002"]);
 		expect(result.tiered).toBeNull();
@@ -172,10 +189,7 @@ describe("computeDueWorkIds", () => {
 	it("通常runでは new/volatile/stable(due) のみをdue-setに含め、stable(skip)を除外する", async () => {
 		const existingWorksMap = new Map<string, WorkDocument>([
 			["RJ_STABLE_SKIP", makeWork({ productId: "RJ_STABLE_SKIP" })],
-			[
-				"RJ_VOLATILE",
-				makeWork({ productId: "RJ_VOLATILE", salesStatus: { isSale: true, isSoldOut: false } }),
-			],
+			["RJ_VOLATILE", makeWork({ productId: "RJ_VOLATILE", releaseDateISO: RECENT_RELEASE_ISO })],
 		]);
 		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set(["RJ_STABLE_SKIP"]));
 
@@ -183,69 +197,51 @@ describe("computeDueWorkIds", () => {
 			["RJ_NEW", "RJ_VOLATILE", "RJ_STABLE_SKIP"],
 			existingWorksMap,
 			false,
+			NO_LISTING_REFETCH,
 		);
 
 		expect(result.dueWorkIds).toEqual(["RJ_NEW", "RJ_VOLATILE"]);
 		expect(result.tiered?.stableSkippedIds).toEqual(["RJ_STABLE_SKIP"]);
 	});
 
-	describe("stable-due の上限（SPR-411）", () => {
+	it("1 サイクルの件数に上限を掛けない（日付が変わった最初の run は stable を全件取る＝SPR-418）", async () => {
 		const stableIds = Array.from({ length: 600 }, (_, i) => `RJ_S${i}`);
-		const volatileIds = Array.from({ length: 250 }, (_, i) => `RJ_V${i}`);
-		const worksMap = (volatile: string[]) =>
-			new Map<string, WorkDocument>([
-				...stableIds.map((id) => [id, makeWork({ productId: id })] as const),
-				...volatile.map(
-					(id) =>
-						[
-							id,
-							makeWork({ productId: id, salesStatus: { isSale: true, isSoldOut: false } }),
-						] as const,
-				),
-			]);
+		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set());
 
-		it("due-set を1 run に収まる 450 件に抑え、超えた stable は繰り延べる", async () => {
-			vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set());
+		const result = await computeDueWorkIds(
+			stableIds,
+			new Map(stableIds.map((id) => [id, makeWork({ productId: id })] as const)),
+			false,
+			NO_LISTING_REFETCH,
+		);
 
-			const result = await computeDueWorkIds(
-				[...volatileIds, ...stableIds],
-				worksMap(volatileIds),
-				false,
-			);
+		expect(result.dueWorkIds).toHaveLength(600);
+		expect(result.tiered?.stableDueIds).toHaveLength(600);
+	});
 
-			expect(result.dueWorkIds).toHaveLength(450);
-			// volatile は全件残り、削られるのは stable だけ
-			expect(result.dueWorkIds.slice(0, 250)).toEqual(volatileIds);
-			expect(result.tiered?.stableDueIds).toHaveLength(200);
-			expect(logger.info).toHaveBeenCalledWith(
-				"ティア差分due-set計算完了(SPR-229 Stage②)",
-				expect.objectContaining({ stable_due: 200, stable_deferred: 400 }),
-			);
-		});
+	it("当日分を取得済みの stable でも、検索結果で取り直すべきと分かった作品は due-set に入れる（SPR-418）", async () => {
+		const existingWorksMap = new Map<string, WorkDocument>([
+			["RJ_CHANGED", makeWork({ productId: "RJ_CHANGED" })],
+			["RJ_UNCHANGED", makeWork({ productId: "RJ_UNCHANGED" })],
+		]);
+		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(
+			new Set(["RJ_CHANGED", "RJ_UNCHANGED"]),
+		);
 
-		it("new + volatile だけで上限を超えても、stable を最低 50 件は取得する", async () => {
-			vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set());
-			const manyVolatile = Array.from({ length: 500 }, (_, i) => `RJ_V${i}`);
+		const result = await computeDueWorkIds(
+			["RJ_CHANGED", "RJ_UNCHANGED"],
+			existingWorksMap,
+			false,
+			new Set(["RJ_CHANGED"]),
+		);
 
-			const result = await computeDueWorkIds(
-				[...manyVolatile, ...stableIds],
-				worksMap(manyVolatile),
-				false,
-			);
-
-			expect(result.tiered?.volatileIds).toHaveLength(500);
-			expect(result.tiered?.stableDueIds).toHaveLength(50);
-		});
-
-		it("週次フルスイープには上限を掛けない", async () => {
-			vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set());
-			const all = [...volatileIds, ...stableIds];
-
-			const result = await computeDueWorkIds(all, worksMap(volatileIds), true);
-
-			expect(result.dueWorkIds).toEqual(all);
-			expect(result.tiered?.stableDueIds).toHaveLength(600);
-		});
+		expect(result.dueWorkIds).toEqual(["RJ_CHANGED"]);
+		expect(result.tiered?.listingDueIds).toEqual(["RJ_CHANGED"]);
+		expect(result.tiered?.stableSkippedIds).toEqual(["RJ_UNCHANGED"]);
+		expect(logger.info).toHaveBeenCalledWith(
+			"ティア差分due-set計算完了(SPR-229 Stage②)",
+			expect.objectContaining({ listing_due: 1, stable_skip: 1 }),
+		);
 	});
 
 	it("forceFullSweep=trueの場合、stable(skip)も含め全件をdue-setにするがtieredは計算する", async () => {
@@ -254,7 +250,12 @@ describe("computeDueWorkIds", () => {
 		]);
 		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set(["RJ_STABLE_SKIP"]));
 
-		const result = await computeDueWorkIds(["RJ_NEW", "RJ_STABLE_SKIP"], existingWorksMap, true);
+		const result = await computeDueWorkIds(
+			["RJ_NEW", "RJ_STABLE_SKIP"],
+			existingWorksMap,
+			true,
+			NO_LISTING_REFETCH,
+		);
 
 		expect(result.dueWorkIds).toEqual(["RJ_NEW", "RJ_STABLE_SKIP"]);
 		expect(result.tiered?.stableSkippedIds).toEqual(["RJ_STABLE_SKIP"]);
@@ -262,15 +263,17 @@ describe("computeDueWorkIds", () => {
 
 	it("bulkCheckPriceHistoryExistsTodayにはstable候補のみを渡す（new/volatileは対象外）", async () => {
 		const existingWorksMap = new Map<string, WorkDocument>([
-			[
-				"RJ_VOLATILE",
-				makeWork({ productId: "RJ_VOLATILE", salesStatus: { isSale: true, isSoldOut: false } }),
-			],
+			["RJ_VOLATILE", makeWork({ productId: "RJ_VOLATILE", releaseDateISO: RECENT_RELEASE_ISO })],
 			["RJ_STABLE", makeWork({ productId: "RJ_STABLE" })],
 		]);
 		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set());
 
-		await computeDueWorkIds(["RJ_NEW", "RJ_VOLATILE", "RJ_STABLE"], existingWorksMap, false);
+		await computeDueWorkIds(
+			["RJ_NEW", "RJ_VOLATILE", "RJ_STABLE"],
+			existingWorksMap,
+			false,
+			NO_LISTING_REFETCH,
+		);
 
 		expect(bulkCheckPriceHistoryExistsToday).toHaveBeenCalledWith(["RJ_STABLE"], "2026-07-05");
 	});
@@ -393,31 +396,55 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		);
 	});
 
-	it("stableかつ当日分priceHistoryが既にある作品は通常runのdue-setから除外される", async () => {
-		const existingWorksMap = new Map<string, WorkDocument>([
-			[
-				"RJ_STABLE_SKIP",
-				{
-					productId: "RJ_STABLE_SKIP",
-					releaseDateISO: "2020-01-01T00:00:00Z",
-					salesStatus: { isSale: false, isSoldOut: false },
-				} as WorkDocument,
-			],
-		]);
-		vi.mocked(collectWorkListingForProduction).mockResolvedValue(
-			collected(["RJ_NEW", "RJ_STABLE_SKIP"]),
-		);
-		vi.mocked(getExistingWorksMap).mockResolvedValue(existingWorksMap);
-		vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set(["RJ_STABLE_SKIP"]));
-		vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
-			results: new Map([["RJ_NEW", makeApiResponse("RJ_NEW")]]),
-			failedWorkIds: [],
+	describe("stableかつ当日分priceHistoryが既にある作品（SPR-418）", () => {
+		const stableWork = {
+			productId: "RJ_STABLE_SKIP",
+			releaseDateISO: "2020-01-01T00:00:00Z",
+			price: { current: 1100, currency: "JPY" },
+			salesStatus: { isSale: false, isSoldOut: false },
+		} as WorkDocument;
+
+		function setup(listings: [string, { price: number }][]) {
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(
+				collected(["RJ_NEW", "RJ_STABLE_SKIP"], listings),
+			);
+			vi.mocked(getExistingWorksMap).mockResolvedValue(new Map([["RJ_STABLE_SKIP", stableWork]]));
+			vi.mocked(bulkCheckPriceHistoryExistsToday).mockResolvedValue(new Set(["RJ_STABLE_SKIP"]));
+			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
+				results: new Map([["RJ_NEW", makeApiResponse("RJ_NEW")]]),
+				failedWorkIds: [],
+			});
+		}
+
+		it("検索結果の価格が保存値と同じなら、due-setから除外される", async () => {
+			setup([["RJ_STABLE_SKIP", { price: 1100 }]]);
+
+			await fetchDLsiteUnifiedData(pubsubEvent());
+
+			expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ_NEW"], expect.any(Object));
 		});
 
-		await fetchDLsiteUnifiedData(pubsubEvent());
+		it("検索結果の価格が保存値と違えば、その run で取り直す", async () => {
+			setup([["RJ_STABLE_SKIP", { price: 550 }]]);
 
-		// stable-skip作品はAPI取得対象から除外される
-		expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ_NEW"], expect.any(Object));
+			await fetchDLsiteUnifiedData(pubsubEvent());
+
+			expect(batchFetchIndividualInfo).toHaveBeenCalledWith(
+				["RJ_NEW", "RJ_STABLE_SKIP"],
+				expect.any(Object),
+			);
+		});
+
+		it("検索結果から価格が読めなければ、取り直す側に倒す（HTML の形が変わっても取り損ねない）", async () => {
+			setup([]);
+
+			await fetchDLsiteUnifiedData(pubsubEvent());
+
+			expect(batchFetchIndividualInfo).toHaveBeenCalledWith(
+				["RJ_NEW", "RJ_STABLE_SKIP"],
+				expect.any(Object),
+			);
+		});
 	});
 
 	it("週次フルスイープ（mode=weekly_full_sweep）ではstable(skip)相当も含め全件を取得する", async () => {

@@ -283,8 +283,9 @@ function logBatchComplete(
  * SPR-229: 週次フルスイープの取りこぼし検知ログ
  *
  * `wouldSkipStableIds`（通常runならstableとしてスキップされていたはずの作品）のうち、
- * 実際にWorkの変化が検出された件数を出す。0件が理想（stableの90日窓が妥当であることの裏付け）。
- * 非0が続く場合はStage③で`VOLATILE_RELEASE_WINDOW_DAYS`の見直しを検討する。
+ * 実際にWorkの変化が検出された件数を出す。0件が理想（stable の作品は 1 日 1 回の取得と、検索結果で
+ * 見つけた変化の取り直しで足りている、という裏付け）。非0が続く場合は、検索結果では見つからない変化
+ * （評価・レビュー数など）が 1 日 1 回では足りていないので、`VOLATILE_RELEASE_WINDOW_DAYS` の見直しを検討する。
  */
 function logFullSweepMissedChanges(
 	batchNumber: number,

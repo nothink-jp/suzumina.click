@@ -1,19 +1,35 @@
 /**
- * dlsite 作品のティア分類ユーティリティ（SPR-229）
+ * dlsite 作品のティア分類ユーティリティ（SPR-229 / SPR-418）
  *
- * 作品を「変化の質×頻度」で new/volatile/stable に分類し、per-run で取得すべき
- * 作品ID（due-set）を絞り込む。ティア判定は既に取得済みの existingWorksMap のみを見て行い、
- * 追加の Firestore 読み取りは発生しない。stable ティアのみ、当日分 priceHistory が
- * 存在するかどうかで実際の取得要否（due）を決める（この Firestore 読み取り自体は
- * 呼び出し側であらかじめバルク確認した結果を Set として受け取る。cf. endpoints/dlsite/run-unified-data-collection.ts）。
+ * 作品を new / volatile / stable に分け、run ごとに個別取得する作品ID（due-set）を絞り込む。
+ *
+ * | ティア | 条件 | 個別取得 |
+ * | --- | --- | --- |
+ * | new | works にまだ無い | 見つけた run |
+ * | volatile | リリースから {@link VOLATILE_RELEASE_WINDOW_DAYS} 日以内 | 毎 run |
+ * | stable | それ以外（セール中かどうかを問わない） | 1 日 1 回 + 検索結果で価格・割引率が変わった run |
+ *
+ * 「セール中」はティアの条件ではない（SPR-418 で外した）。価格とセールの変化は、作品ID の収集で取る
+ * 検索結果（services/dlsite/search-listing.ts）で全作品ぶん見つけ、変わった作品だけをその run で取り直す。
+ * セール中の作品を毎 run 取り直しても、更新があるのは約 2% だった（2026-11 実測）。
+ *
+ * ティア判定は既に取得済みの existingWorksMap のみを見て行い、追加の Firestore 読み取りは発生しない。
+ * stable の「1 日 1 回」は、当日分 priceHistory の有無で決める（この読み取りは呼び出し側が
+ * あらかじめバルク確認した結果を Set として受け取る。cf. endpoints/dlsite/run-unified-data-collection.ts）。
  */
 
 import type { WorkDocument } from "@suzumina.click/shared-types";
 
 export type WorkTier = "new" | "volatile" | "stable";
 
-/** volatile 判定に使うリリース直近日数の閾値（暫定値、SPR-229 Stage③で本番実測を見て調整） */
-export const VOLATILE_RELEASE_WINDOW_DAYS = 90;
+/**
+ * volatile（毎 run 取得する「新しい作品」）とみなす、リリースからの日数。
+ *
+ * 30 日: DLsite では新作の鮮度は 4 週（28 日）で終わる、という判断（SPR-418・ユーザーの決定）。
+ * 価格の変化は検索結果で見つけるので、この枠の役目は「評価・レビュー数などを 1 日 1 回より細かく追う」ことだけ。
+ * 2026-11 までは 90 日だった。
+ */
+export const VOLATILE_RELEASE_WINDOW_DAYS = 30;
 
 /**
  * releaseDateISO が基準日から直近 windowDays 日以内かどうかを判定する
@@ -51,9 +67,6 @@ function isWithinRecentDays(
 export function classifyWorkTier(existing: WorkDocument | undefined, today: Date): WorkTier {
 	if (!existing) {
 		return "new";
-	}
-	if (existing.salesStatus?.isSale === true) {
-		return "volatile";
 	}
 	if (isWithinRecentDays(existing.releaseDateISO, VOLATILE_RELEASE_WINDOW_DAYS, today)) {
 		return "volatile";
@@ -98,9 +111,14 @@ export function getStableCandidateIds(workIds: string[], tiers: Map<string, Work
 export interface TieredWorkIds {
 	newIds: string[];
 	volatileIds: string[];
-	/** stable のうち当日分 priceHistory が不在 → 今回取得対象 */
+	/** stable のうち当日分 priceHistory が不在 → 今回取得対象（1 日 1 回の取得） */
 	stableDueIds: string[];
-	/** stable のうち当日分 priceHistory が存在 → 今回スキップ */
+	/**
+	 * stable のうち当日分 priceHistory は存在するが、検索結果で価格・割引率が保存値と違う、
+	 * または検索結果から価格が読めなかった → 今回取得対象（SPR-418）
+	 */
+	listingDueIds: string[];
+	/** stable のうち当日分 priceHistory が存在し、検索結果でも変化が無い → 今回スキップ */
 	stableSkippedIds: string[];
 }
 
@@ -112,15 +130,19 @@ export interface TieredWorkIds {
  *   同じ結果を再利用し、作品ごとの分類を2回行わない）
  * @param priceHistoryTodayExists 当日分 priceHistory が既に存在する作品IDの集合
  *   （`getStableCandidateIds` で絞った候補のみを対象にあらかじめバルク確認した結果を渡す）
+ * @param listingRefetchIds 検索結果から「取り直すべき」と分かった作品IDの集合
+ *   （価格・割引率が保存値と違う作品と、価格が読めなかった作品。読めない作品は取り直す側に倒す）
  */
 export function classifyAndFilterStableTier(
 	workIds: string[],
 	tiers: Map<string, WorkTier>,
 	priceHistoryTodayExists: Set<string>,
+	listingRefetchIds: ReadonlySet<string>,
 ): TieredWorkIds {
 	const newIds: string[] = [];
 	const volatileIds: string[] = [];
 	const stableDueIds: string[] = [];
+	const listingDueIds: string[] = [];
 	const stableSkippedIds: string[] = [];
 
 	for (const workId of workIds) {
@@ -132,64 +154,24 @@ export function classifyAndFilterStableTier(
 			newIds.push(workId);
 		} else if (tier === "volatile") {
 			volatileIds.push(workId);
-		} else if (priceHistoryTodayExists.has(workId)) {
-			stableSkippedIds.push(workId);
-		} else {
+		} else if (!priceHistoryTodayExists.has(workId)) {
 			stableDueIds.push(workId);
+		} else if (listingRefetchIds.has(workId)) {
+			listingDueIds.push(workId);
+		} else {
+			stableSkippedIds.push(workId);
 		}
 	}
 
-	return { newIds, volatileIds, stableDueIds, stableSkippedIds };
-}
-
-/**
- * 文字列の 32bit ハッシュ（FNV-1a）。並び順を決めるためだけに使う（暗号用途ではない）
- */
-function hashString(value: string): number {
-	let hash = 0x811c9dc5;
-	for (let i = 0; i < value.length; i++) {
-		hash ^= value.charCodeAt(i);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return hash >>> 0;
-}
-
-/**
- * stable の due を「今回のサイクルで取得する分」と「次のサイクルへ繰り延べる分」に分ける（SPR-411）
- *
- * 繰り延べた作品は当日分 priceHistory が無いままなので、次のサイクルでも stable-due として
- * 現れる（状態は持たない＝正本は priceHistory の有無）。1日のうちにサイクルを重ねて一巡させる。
- *
- * 取得する順番は `dateKey` ごとに決まる疑似ランダム順にする。scrape 順の先頭から取ると、
- * 1日で一巡しきれなかった日に取りこぼすのが毎回同じ（末尾の）作品になるため。
- * 同じ日のうちは順番が変わらないので、取得済みの作品が抜けた分だけ先へ進む。
- *
- * @param stableDueIds stable のうち当日分 priceHistory が無い作品ID
- * @param limit 今回のサイクルで取得する上限件数
- * @param dateKey 順番の種にする日付（JST の YYYY-MM-DD）
- */
-export function splitStableDueByLimit(
-	stableDueIds: string[],
-	limit: number,
-	dateKey: string,
-): { selectedIds: string[]; deferredIds: string[] } {
-	if (stableDueIds.length <= limit) {
-		return { selectedIds: stableDueIds, deferredIds: [] };
-	}
-
-	const ordered = stableDueIds
-		.map((id) => ({ id, order: hashString(`${dateKey}:${id}`) }))
-		.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-		.map(({ id }) => id);
-	const cut = Math.max(0, limit);
-	return { selectedIds: ordered.slice(0, cut), deferredIds: ordered.slice(cut) };
+	return { newIds, volatileIds, stableDueIds, listingDueIds, stableSkippedIds };
 }
 
 /**
  * ティア分類の結果から、今回のrunで実際に取得すべき作品ID（due-set）を組み立てる
  *
- * 並び順は new → volatile → stable の順を保つ（新作fast-lane・work-ordering.tsの意図を踏襲）。
+ * 並び順は new → volatile → 検索結果で変化が分かった stable → 1 日 1 回の stable
+ * （新作fast-lane・work-ordering.tsの意図を踏襲。変化が分かっている作品を、定例の取得より先に取る）。
  */
 export function toDueWorkIds(tiered: TieredWorkIds): string[] {
-	return [...tiered.newIds, ...tiered.volatileIds, ...tiered.stableDueIds];
+	return [...tiered.newIds, ...tiered.volatileIds, ...tiered.listingDueIds, ...tiered.stableDueIds];
 }
