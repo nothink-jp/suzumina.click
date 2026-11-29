@@ -102,7 +102,7 @@ resource "google_project_service" "searchconsole" {
 }
 
 # Vertex AI API を有効化（Gemini を GCP の請求で呼ぶ。SPR-434 の配信アーカイブの概要生成）
-# AI Studio の API キー（generativelanguage.googleapis.com）は課金が GCP と別のため、新しい用途は Vertex AI に寄せる。
+# 新しい用途は、API キー運用よりも IAM による権限制御・監査ログ・組織統制を一元化しやすい Vertex AI に寄せる。
 # 有効化だけでは誰も呼べない。呼ぶ主体には roles/aiplatform.user を別途付ける（claude-readonly@ には付けない）。
 resource "google_project_service" "aiplatform" {
   project            = var.gcp_project_id
