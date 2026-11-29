@@ -153,6 +153,32 @@ export function checkBiomeSchema(path, biomeJson, canonical) {
 }
 
 /**
+ * YAML の 1 行から、引用符の外側にあるインラインコメント（# 以降）を取り除く。
+ * @param {string} line
+ * @returns {string}
+ */
+function stripYamlInlineComment(line) {
+	let inSingle = false;
+	let inDouble = false;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (ch === "'" && !inDouble) {
+			inSingle = !inSingle;
+			continue;
+		}
+		if (ch === '"' && !inSingle) {
+			const escaped = i > 0 && line[i - 1] === "\\";
+			if (!escaped) inDouble = !inDouble;
+			continue;
+		}
+		if (ch === "#" && !inSingle && !inDouble) {
+			return line.slice(0, i);
+		}
+	}
+	return line;
+}
+
+/**
  * @param {string} path リポジトリルートからの相対パス（メッセージ用）
  * @param {string} body workflow / action.yml の本文
  * @returns {string[]} リテラルの版を書いている行
@@ -162,7 +188,8 @@ export function checkWorkflow(path, body) {
 		.split("\n")
 		.map((line, i) => ({ line, no: i + 1 }))
 		.filter(({ line }) => !line.trimStart().startsWith("#"))
-		.filter(({ line }) => LITERAL_VERSION_PATTERNS.some((p) => p.test(line)))
+		.map(({ line, no }) => ({ line, no, code: stripYamlInlineComment(line) }))
+		.filter(({ code }) => LITERAL_VERSION_PATTERNS.some((p) => p.test(code)))
 		.map(
 			({ line, no }) =>
 				`${path}:${no}: Node の版をリテラルで書いています（正本から導く）: ${line.trim()}`,
