@@ -37,6 +37,9 @@ export function encodeValue(value: unknown): Encoded {
 		}
 		return out;
 	}
+	if (typeof value === "number" && !Number.isFinite(value)) {
+		return { __type__: "number", value: Number.isNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity" };
+	}
 	return value;
 }
 
@@ -58,6 +61,17 @@ export function decodeValue(value: Encoded, firestore: Firestore): unknown {
 			return Buffer.from(String(obj.base64), "base64");
 		case "ref":
 			return firestore.doc(String(obj.path));
+		case "number":
+			switch (String(obj.value)) {
+				case "NaN":
+					return Number.NaN;
+				case "Infinity":
+					return Number.POSITIVE_INFINITY;
+				case "-Infinity":
+					return Number.NEGATIVE_INFINITY;
+				default:
+					return value;
+			}
 		default: {
 			const out: Record<string, unknown> = {};
 			for (const [k, v] of Object.entries(obj)) {
