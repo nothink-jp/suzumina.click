@@ -36,15 +36,18 @@ resource "google_pubsub_topic" "data_integrity_check_trigger" {
 }
 
 # データ整合性チェック用のCloud Scheduler（週次実行）→ ジョブ check-data-integrity
-# 日曜 3:00 JST。DLsite の取り込みは 3 時台を飛ばしている。2:03 に始まった実行は、アプリの予算（55 分＝
-# process-batch.ts の JOB_RUN_BUDGET）で 2:58 までに終わるので、同時には走らない（SPR-414）。
+# 日曜 5:00 JST。DLsite の取り込み（3 時間おき＝function_dlsite_individual_info_api.tf）とは同時に走らせない
+# （SPR-414）。3:03 に始まった取り込みは、アプリの予算（55 分＝process-batch.ts の JOB_RUN_BUDGET）で 3:58 までに
+# 終わり、次は 6:03。整合性チェックは約 6 分なので、前後に約 1 時間ずつ空く。
+# 2026-11-29 までは日曜 3:00 だった（取り込みが毎時で、3 時台だけ飛ばしていた）。SPR-418 で取り込みを
+# 0・3・6…時にしたので、こちらを 5:00 に動かした。時刻を変えるときは、取り込みの時刻と合わせて見る。
 resource "google_cloud_scheduler_job" "data_integrity_check_weekly" {
   project = var.gcp_project_id
   region  = var.region
   name    = "data-integrity-check-weekly"
 
-  description = "データ整合性チェック（毎週日曜日3:00 JST）"
-  schedule    = "0 3 * * 0" # 毎週日曜日の3:00
+  description = "データ整合性チェック（毎週日曜日5:00 JST）"
+  schedule    = "0 5 * * 0" # 毎週日曜日の5:00
   time_zone   = "Asia/Tokyo"
   paused      = false
 

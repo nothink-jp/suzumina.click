@@ -516,6 +516,8 @@ async function prepareNewBatchProcessing(
 	});
 
 	const batches = chunkArray(allWorkIds, BATCH_SIZE);
+	// メタデータに残す内訳。listingDueIds（検索結果で取り直す分）は入れていない＝ログ「due-set計算完了」の
+	// listing_due にだけ出す。この内訳を足しても due の件数には合わない（メタデータの形を変えないため＝SPR-418）。
 	const tierBreakdown = tiered
 		? {
 				newCount: tiered.newIds.length,
