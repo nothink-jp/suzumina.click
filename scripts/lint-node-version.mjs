@@ -156,6 +156,8 @@ export function checkBiomeSchema(path, biomeJson, canonical) {
 
 /**
  * YAML の 1 行から、引用符の外側にあるインラインコメント（# 以降）を取り除く。
+ * YAML でコメントになる # は行頭か空白の直後だけ（`${#ARGS}` や `a#b` はコメントではない）。
+ * 取りこぼすと版の見逃し＝fail-open になるので、ここは YAML の規則より広げない。
  * @param {string} line
  * @returns {string}
  */
@@ -173,7 +175,7 @@ function stripYamlInlineComment(line) {
 			if (!escaped) inDouble = !inDouble;
 			continue;
 		}
-		if (ch === "#" && !inSingle && !inDouble) {
+		if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
 			return line.slice(0, i);
 		}
 	}

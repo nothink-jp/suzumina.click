@@ -228,4 +228,14 @@ describe("checkWorkflow", () => {
 		assert.equal(checkWorkflow("x.yml", "          node-version: 24 # 固定\n").length, 1);
 		assert.equal(checkWorkflow("x.yml", '          run: echo "#" && node-version: 24\n').length, 1);
 	});
+
+	it("空白の直後でない # はコメントとして扱わない（${#ARGS} の後ろの版も見る）", () => {
+		assert.equal(
+			checkWorkflow(
+				"x.yml",
+				"          run: test ${#ARGS} -gt 0 && gcloud functions deploy x --runtime nodejs22\n",
+			).length,
+			1,
+		);
+	});
 });
