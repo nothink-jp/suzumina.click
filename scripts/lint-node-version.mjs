@@ -59,7 +59,9 @@ export function readCanonicalVersion(pkg) {
  * @returns {string[]} 不一致の説明。`FROM node:` が 1 つも無いのも不一致として扱う
  */
 export function checkDockerfile(path, dockerfile, canonical) {
-	const froms = [...dockerfile.matchAll(/^FROM\s+node:(\S+)/gim)].map((m) => m[1]);
+	const froms = [...dockerfile.matchAll(/^\s*FROM(?:\s+--[^\s=]+(?:=[^\s]+)?)*\s+node:(\S+)/gim)].map(
+		(m) => m[1],
+	);
 	if (froms.length === 0) return [`${path} に FROM node:<ver> が見つかりません`];
 	return froms
 		.filter((tag) => tag.split("-")[0] !== canonical)
