@@ -121,7 +121,7 @@ resource "google_logging_metric" "dlsite_no_data" {
   #     collectAllWorkIds は per-page 例外を内部で捕捉して break するため（再 throw しない）、
   #     1ページ目が落ちると例外ではなく「0件」として返る → prepareNewBatchProcessing の
   #     0件分岐に落ちて run 中断。
-  #   - "この run を中断します" … collectWorkIdsForProduction がループ外の予期せぬ例外を
+  #   - "この run を中断します" … collectWorkListingForProduction がループ外の予期せぬ例外を
   #     投げた場合の防御的な節。通常運用では到達しないが、握り潰しを避けるため残す。
   #
   # なお「2ページ目で落ちて ~100件しか集まらない」ような重篤な部分失敗はどちらの節にも
@@ -819,4 +819,28 @@ resource "google_monitoring_alert_policy" "dlsite_schema_drift" {
     google_monitoring_notification_channel.email,
     google_logging_metric.dlsite_schema_drift
   ]
+}
+
+# ログベースメトリクス - 検索結果から価格が読めなかった run（SPR-418）
+# 作品 ID の収集で取る検索結果の HTML から、作品ごとの価格と割引率を読んでいる
+# （apps/functions/src/services/dlsite/search-listing.ts）。読めなかった作品が 1 件でもあった run を数える
+# （ログ「DLsite 検索結果と保存値の比較」の unreadable＝価格が読めなかった作品の件数）。
+# 読めない作品は「個別に取り直す」側に倒すので、取り込みは止まらない。ただし DLsite が HTML の形を変えると
+# 全件が読めなくなり、全件を個別に取り直し続けることになる。パーサの直しどきを知るためのメトリクス。
+# アラートは、このメトリクスが Cloud Monitoring に反映されたあと、別の apply で足す（同じ apply だと失敗する＝SPR-409）。
+resource "google_logging_metric" "dlsite_listing_unreadable" {
+  name    = "dlsite_listing_unreadable"
+  project = var.gcp_project_id
+
+  filter = <<-EOT
+    ${local.dlsite_log_source_filter}
+    jsonPayload.message="DLsite 検索結果と保存値の比較"
+    jsonPayload.unreadable>0
+  EOT
+
+  metric_descriptor {
+    metric_kind  = "DELTA"
+    value_type   = "INT64"
+    display_name = "DLsite Listing Unreadable"
+  }
 }
