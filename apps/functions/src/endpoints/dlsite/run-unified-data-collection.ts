@@ -28,7 +28,6 @@ import {
 	classifyAndFilterStableTier,
 	classifyWorkTiers,
 	getStableCandidateIds,
-	splitStableDueByLimit,
 	type TieredWorkIds,
 	toDueWorkIds,
 } from "../../services/dlsite/work-tiering";
@@ -75,26 +74,6 @@ const MAX_RATE_LIMIT_WAITS_PER_RUN = 20;
 const MIN_USABLE_MS_AFTER_WAIT = 60_000;
 
 /**
- * 1サイクルの due-set の上限件数（SPR-411）。1サイクルを1 run で完了させるための値。
- *
- * 1 run で取得できるのは10バッチ・500件まで（準備 約45秒 + 45秒/バッチで、10バッチ目の開始が
- * 約450秒＝MAX_EXECUTION_TIME の 480秒以内。実測は 2026-11-14 16:03 JST の run）。準備が
- * 30秒遅れると10バッチ目が次の run に回りサイクルが2 run に延びるので、1バッチぶん空けて
- * 9バッチにしている。バッチ数の 9 は 45秒/バッチのペースから来ているので、取得ペース
- * （process-batch.ts）を変えたらここも見直す。
- *
- * サイクルが1 run で終わらないと、作品ID の再収集（新作の検知）と volatile の更新が
- * サイクル完了まで止まる。ペースを落とす前（SPR-410 以前）は全件でも1 run に収まっていた。
- */
-const MAX_DUE_WORKS_PER_CYCLE = 9 * BATCH_SIZE;
-
-/**
- * new + volatile だけで上限を超えるとき（大型セール中は volatile が 2,000件近くになる）でも
- * stable に回す最低件数。0 にすると stable の当日分 priceHistory が1日じゅう取れなくなる。
- */
-const MIN_STABLE_DUE_PER_CYCLE = 50;
-
-/**
  * SPR-229 Stage②: ティア差分によるdue-setフィルタの有効/無効フラグ。
  * 緊急時はこの環境変数をfalseにして再デプロイするだけで旧挙動（全件取得）に戻せる
  * （Firestoreスキーマ変更を伴わないためロールバックの障害はない）。
@@ -106,20 +85,17 @@ function isTierFilteringEnabled(): boolean {
 }
 
 /**
- * SPR-229 Stage②: ティア差分に基づき、この run で実際に取得すべき作品ID（due-set）を計算する
+ * ティア差分と検索結果の変化に基づき、この run で個別取得する作品ID（due-set）を計算する（SPR-229 / SPR-418）
  *
- * stable ティア（変化の少ない旧作）は当日分 priceHistory が存在する場合のみスキップする。
+ * 取得するのは、new・volatile（リリースから 30 日以内）・当日分 priceHistory がまだ無い stable（1 日 1 回）と、
+ * 検索結果から「取り直すべき」と分かった stable（`listingRefetchIds`）。ティアの定義は services/dlsite/work-tiering.ts。
  * `DLSITE_TIER_FILTERING_ENABLED=false` または `forceFullSweep=true`（週次フルスイープ）の
  * 場合はティア差分を無視して全件を対象にする。
  *
- * SPR-411: stable-due は1サイクルの上限（`MAX_DUE_WORKS_PER_CYCLE`）に収まる分だけを due-set に
- * 入れ、残りは次のサイクルへ繰り延べる。毎日0時（JST）は stable が全件 due になるため、
- * 上限が無いとそのサイクルが約5 run（10時間）に延びる。返す `tiered.stableDueIds` は
- * 「今回取得する分」（繰り延べ分は含まない）。全件対象の2経路（上記）には上限を掛けない。
- *
- * 受け入れている代償: stable の作品がセールに入ったことに気づくのは、その作品の順番が回って
- * きたとき（ティア判定は前回取得した `salesStatus.isSale` を見るため、取得するまで stable の
- * まま）。0時開始のセールの検知は「0時台の1 run」から「その日のどこか」に遅れる。
+ * 1 サイクルの件数に上限は掛けない。日付（JST）が変わった最初の run は stable が全件 due になり、
+ * 約 2,400 件・約 36 分かかる（Cloud Run Jobs の 1 run の予算は 55 分＝process-batch.ts の JOB_RUN_BUDGET）。
+ * 2026-11 までは 1 サイクル 450 件の上限と繰り延べがあった（540 秒の Functions に収めるため＝SPR-411）。
+ * 上限のせいで、価格が変わった stable の作品が 1 回 50 件ずつの順番待ちになり、取り直しに最長 2 日かかっていた。
  *
  * read総数について: stable候補に対する`priceHistory/{today}`存在確認は、従来
  * `savePriceHistory`内で毎run・全作品に個別`get()`として発生していたread（重複防止チェック）を
@@ -128,11 +104,15 @@ function isTierFilteringEnabled(): boolean {
  * **stable-due**作品（当日分がまだ無く実際に取得する少数派）は、前段のバルクreadに加えて
  * `savePriceHistory`側の個別重複チェックも従来通り実行されるため、その件数分だけreadが純増する
  * （レビュー指摘: 「新規readは発生しない」は無条件には成立しない。stable-dueは通常少数のため実害は小さい）。
+ *
+ * @param listingRefetchIds 検索結果で価格・割引率が保存値と違った作品と、価格が読めなかった作品
+ *   （`compareListingWithStored` の changedIds + unreadableIds）
  */
 export async function computeDueWorkIds(
 	currentWorkIds: string[],
 	existingWorksMap: Map<string, WorkDocument>,
 	forceFullSweep: boolean,
+	listingRefetchIds: ReadonlySet<string>,
 ): Promise<{ dueWorkIds: string[]; tiered: TieredWorkIds | null }> {
 	if (!isTierFilteringEnabled()) {
 		logger.info("ティア差分をスキップして全件を対象にします", {
@@ -149,33 +129,23 @@ export async function computeDueWorkIds(
 	const today = new Date();
 	const tiers = classifyWorkTiers(currentWorkIds, existingWorksMap, today);
 	const stableCandidateIds = getStableCandidateIds(currentWorkIds, tiers);
-	const jstDate = getJSTDate();
 	const priceHistoryTodayExists = await bulkCheckPriceHistoryExistsToday(
 		stableCandidateIds,
-		jstDate,
+		getJSTDate(),
 	);
-	const classified = classifyAndFilterStableTier(currentWorkIds, tiers, priceHistoryTodayExists);
-
-	// 週次フルスイープは全件が対象なので、繰り延べない（stable_due は分類結果のまま）。
-	const stableLimit = forceFullSweep
-		? classified.stableDueIds.length
-		: Math.max(
-				MIN_STABLE_DUE_PER_CYCLE,
-				MAX_DUE_WORKS_PER_CYCLE - classified.newIds.length - classified.volatileIds.length,
-			);
-	const { selectedIds, deferredIds } = splitStableDueByLimit(
-		classified.stableDueIds,
-		stableLimit,
-		jstDate,
+	const tiered = classifyAndFilterStableTier(
+		currentWorkIds,
+		tiers,
+		priceHistoryTodayExists,
+		listingRefetchIds,
 	);
-	const tiered: TieredWorkIds = { ...classified, stableDueIds: selectedIds };
 
 	logger.info("ティア差分due-set計算完了(SPR-229 Stage②)", {
 		対象総数: currentWorkIds.length,
 		new: tiered.newIds.length,
 		volatile: tiered.volatileIds.length,
 		stable_due: tiered.stableDueIds.length,
-		stable_deferred: deferredIds.length,
+		listing_due: tiered.listingDueIds.length,
 		stable_skip: tiered.stableSkippedIds.length,
 	});
 
@@ -446,17 +416,20 @@ async function executeBatchLoop(
 }
 
 /**
- * 検索結果から読めた価格・割引率を works の保存値と比べ、件数をログに出す（SPR-418・観測のみ）
+ * 検索結果から読めた価格・割引率を works の保存値と比べ、個別に取り直すべき作品IDを返す（SPR-418）
  *
- * **due-set には使っていない。** 検索結果で価格の変更とセールの開始・終了を見つけられるかを、
- * 本番（東京・全ページ）で確かめるための観測。`changed` は「個別に取り直す候補」、`unreadable` は
- * 「HTML から価格が読めなかった作品」。`unreadable` が多い回は、HTML の形が変わった疑いがある。
+ * 取り直すのは、価格・割引率が保存値と違う作品（`changed`）と、検索結果から価格が読めなかった作品
+ * （`unreadable`）。読めない作品を取り直す側に倒すのは、HTML の形が変わっても取り損ねないため
+ * （そのぶん取りすぎる）。
+ *
+ * ログ「DLsite 検索結果と保存値の比較」の `message` と `unreadable` は、ログベースメトリクス
+ * dlsite_listing_unreadable の契約（terraform/monitoring_dlsite.tf）。文言とキーを変えない。
  */
-function logListingComparison(
+function resolveListingRefetchIds(
 	workIds: string[],
 	listings: Map<string, SearchListingItem>,
 	existingWorksMap: Map<string, WorkDocument>,
-): void {
+): Set<string> {
 	const comparison = compareListingWithStored(workIds, listings, existingWorksMap);
 	logger.info("DLsite 検索結果と保存値の比較", {
 		collected: workIds.length,
@@ -468,6 +441,7 @@ function logListingComparison(
 		changedSample: comparison.changedIds.slice(0, 5),
 		unreadableSample: comparison.unreadableIds.slice(0, 5),
 	});
+	return new Set([...comparison.changedIds, ...comparison.unreadableIds]);
 }
 
 /**
@@ -527,11 +501,11 @@ async function prepareNewBatchProcessing(
 
 	// 既存 works を取得し、ティア差分でdue-setを絞り込んでから新作を先頭へ並べ替える（fast-lane）。
 	const existingWorksMap = await getExistingWorksMap(currentWorkIds);
-	logListingComparison(currentWorkIds, listings, existingWorksMap);
 	const { dueWorkIds, tiered } = await computeDueWorkIds(
 		currentWorkIds,
 		existingWorksMap,
 		forceFullSweep,
+		resolveListingRefetchIds(currentWorkIds, listings, existingWorksMap),
 	);
 	const { ordered: allWorkIds, newCount } = orderNewWorksFirst(dueWorkIds, existingWorksMap);
 	logger.info("新規バッチ: 新作を先頭へ並べ替え（SPR-225 Stage 3a・fast-lane）", {
