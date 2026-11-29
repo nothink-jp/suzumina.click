@@ -1,7 +1,7 @@
 # DLsite の取り込み専用のモニタリング設定
 #
 # **取り込みは Cloud Run Jobs で動く**（SPR-417。ジョブの定義は job_dlsite.tf）。実行ログは
-# resource.type="cloud_run_job" + resource.labels.job_name="fetch-dlsite-unified-data"（毎時）/
+# resource.type="cloud_run_job" + resource.labels.job_name="fetch-dlsite-unified-data"（3 時間おき）/
 # "fetch-dlsite-unified-data-full-sweep"（週次フルスイープ）で出る。
 #
 # ログベースメトリクスのフィルタは、旧 Functions（resource.type="cloud_run_revision" +
@@ -176,8 +176,8 @@ resource "google_monitoring_alert_policy" "dlsite_no_data_fetched" {
     # DLsite作品ID収集の系統的失敗（run 中断 or 0件）
 
     DLsite関数の作品ID収集が1ページ目から失敗して **run が中断された**、または
-    scrape は成功したが0件でした。この run では works が一切更新されず、次の定期実行
-    （1時間後）が自動リトライします（SPR-232 で asset fallback を撤去済み）。
+    scrape は成功したが0件でした。この run では works が一切更新されず、次の定期実行が
+    自動リトライします（SPR-232 で asset fallback を撤去済み）。
     恒常化すると works の更新が完全に止まります。
 
     ## このアラートが鳴らないケース（SPR-271）
@@ -220,7 +220,7 @@ resource "google_monitoring_alert_policy" "dlsite_function_failure" {
     display_name = "ジョブの実行の失敗を検出"
 
     condition_threshold {
-      # 毎時と週次フルスイープの両方を見る（job_name の前方一致）。
+      # 定期（3 時間おき）と週次フルスイープの両方を見る（job_name の前方一致）。
       filter = <<-EOT
         resource.type="cloud_run_job"
         resource.labels.job_name=monitoring.regex.full_match("fetch-dlsite-unified-data.*")
@@ -247,8 +247,8 @@ resource "google_monitoring_alert_policy" "dlsite_function_failure" {
     content   = <<-EOT
     # DLsite のジョブの実行が失敗
 
-    fetch-dlsite-unified-data（毎時）か fetch-dlsite-unified-data-full-sweep（週次）の実行が、失敗で終わりました。
-    リトライはしません（max_retries = 0）。続きは、次の毎時の実行が継続カーソルから取ります。
+    fetch-dlsite-unified-data（3 時間おき）か fetch-dlsite-unified-data-full-sweep（週次）の実行が、失敗で終わりました。
+    リトライはしません（max_retries = 0）。続きは、次の定期の実行が継続カーソルから取ります。
     1 回だけなら、次の実行が成功していれば対応不要です。
 
     ## 確認事項
@@ -346,7 +346,7 @@ resource "google_monitoring_alert_policy" "dlsite_api_batch_all_failed" {
 # ログベースメトリクス - 定期 run の開始（無音障害検知用ハートビート）
 # Scheduler 停止 / ジョブの消失・起動不能 / スケジューラの権限の破壊では
 # 「ログが出ない」ため、ログ内容ベースのアラートは全て沈黙する（SPR-234 分類 B1）。
-# run 開始ログ（1h 毎・3時台を除く23回/日＝スケジュールの正本は
+# run 開始ログ（3 時間おき・1 日 8 回＝スケジュールの正本は
 # function_dlsite_individual_info_api.tf）を metric 化し、absence 条件で run 途絶そのものを検知する。
 # 「実行中」の印で飛ばされた実行は、開始ログを出さない（＝数えない。fetch-dlsite-unified-data.ts）。
 #
@@ -377,24 +377,23 @@ resource "google_monitoring_alert_policy" "dlsite_run_absent" {
   combiner     = "OR"
 
   conditions {
-    display_name = "定期runが3時間以上観測されない"
+    display_name = "定期runが7時間以上観測されない"
 
-    # 1h 周期 + 2h マージン（SPR-412 で 2h 周期 → 1h 周期。旧 duration は 4h）。
-    # 1 run 欠けただけでは発火せず（間隔 2h）、2 run 連続欠け（間隔 3h）から異常とみなす。
-    # 3時台は run が無く 2:03 → 4:03 が平常で 2h 空くため、duration を 2h 以下にはできない。
-    # その前後（2:03 か 4:03）だけは 1 run 欠けで間隔が 3h になり発火しうる。
+    # 3h 周期 + 4h（SPR-418 で 1h 周期 → 3h 周期。旧 duration は 3h）。
+    # 1 run 欠けただけでは発火せず（間隔 6h）、2 run 続けて欠けた（間隔 9h）ら異常とみなす。
+    # 最後の開始から 7 時間で鳴るので、気づくのは 2 回目の欠けの 1 時間後。
     #
     # 注意: 不在の検知は、この時系列が 1 回でも生まれたあとでないと働かない。スケジューラがジョブを最初から
     # 起動できていない場合（権限の誤りなど）、このアラートは鳴らずに沈黙する。スケジューラやジョブの定義を
-    # 変えた直後は、次の毎時 3 分の実行をログで直接確かめる（runbook のコマンド）。
+    # 変えた直後は、次の実行（0・3・6…時の 3 分）をログで直接確かめる（runbook のコマンド）。
     #
-    # 見るのは毎時のジョブだけ（job_name で絞る）。週次フルスイープのジョブは週 1 回しか走らないので、
-    # 絞らないと、その系列が 3 時間で「不在」になって誤発火する。
+    # 見るのは定期のジョブだけ（job_name で絞る）。週次フルスイープのジョブは週 1 回しか走らないので、
+    # 絞らないと、その系列が 7 時間で「不在」になって誤発火する。
     # ジョブの時系列は job_name ごとに 1 本（Functions のときは revision ごとに分かれ、デプロイのたびに
     # 誤発火していた＝2026-07-05）。reducer は、系列の分かれ方が変わっても 1 本に保つために残している。
     condition_absent {
       filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dlsite_run_started.id}\" resource.type=\"cloud_run_job\" resource.labels.job_name=\"fetch-dlsite-unified-data\""
-      duration = "10800s"
+      duration = "25200s"
 
       aggregations {
         alignment_period     = "300s"
@@ -415,19 +414,18 @@ resource "google_monitoring_alert_policy" "dlsite_run_absent" {
 
   documentation {
     content   = <<-EOT
-    # DLsite 定期 run の途絶（3時間以上）
+    # DLsite 定期 run の途絶（7時間以上）
 
-    ジョブ fetch-dlsite-unified-data の run 開始ログが3時間以上観測されていません（正常時は
-    1時間毎・3時台を除く23回/日）。ログ自体が出ない障害のため、他の DLsite アラートは沈黙します。
+    ジョブ fetch-dlsite-unified-data の run 開始ログが7時間以上観測されていません（正常時は
+    3 時間おき・1 日 8 回＝0・3・6・9・12・15・18・21 時の 3 分）。ログ自体が出ない障害のため、他の DLsite アラートは沈黙します。
 
     ## まず確認すること
     実際に run が欠けているかを最優先で確認する：
     ```bash
     gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="fetch-dlsite-unified-data" AND jsonPayload.message:"統合データ収集開始"' --freshness=1d --format="value(timestamp)" --order=asc
     ```
-    直近の毎時3分（3:03 は元から無い）が全て埋まっていれば偽陽性（対応不要）。
-    3時台を飛ばす都合で、2:03 か 4:03 の run が1回欠けただけでも間隔が3時間になり、このアラートは
-    鳴りうる（他の時刻は2回連続で欠けてから鳴る）。その場合は次の run が来ていれば対応不要。
+    直近の 0・3・6・9・12・15・18・21 時の 3 分が全て埋まっていれば偽陽性（対応不要）。
+    このアラートは、run が 2 回続けて欠けると鳴る（1 回欠けただけでは鳴らない）。
 
     「別の実行が進行中のため統合データ収集をスキップ」が続いている場合は、「実行中」の印が残っている
     （落ちた実行の印は 58 分で無効になる。続くなら、同じジョブが重なって起動され続けている）。
@@ -528,7 +526,7 @@ resource "google_monitoring_alert_policy" "dlsite_api_failure_rate_high" {
     2. DLsite の稼働状況を手動確認
     3. 失敗した作品は **そのサイクル内では再試行されない**（取得失敗の有無に関わらずバッチは
        完了扱いになるため、次 run はサイクルの続き＝次バッチから始まる）。次サイクルの開始時に
-       due として拾われる＝通常は次の run（1時間後）、サイクルが2 runにまたがった場合はその次の run。
+       due として拾われる＝通常は次の run（3 時間後）、サイクルが2 runにまたがった場合はその次の run。
        手動介入は原則不要。
     EOT
     mime_type = "text/markdown"
@@ -660,25 +658,35 @@ resource "google_logging_metric" "dlsite_fetch_progress" {
 
 # DLsite の取得が進んでいないアラート（SPR-417）
 # 「DLsite Rate Limited」（ブロックのたびに鳴る）の置き換え。ジョブはブロックを待って続けるので、鳴らすのは
-# 「6 時間、1 件も取得できた run が無い」とき。
+# 「11 時間、1 件も取得できた run が無い」とき。
 resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
   display_name = "DLsite Fetch Stalled Alert"
   project      = var.gcp_project_id
   combiner     = "OR"
 
   conditions {
-    display_name = "6時間以上、1件も取得できていない"
+    display_name = "11時間以上、1件も取得できていない"
 
-    # 6 時間の根拠: 平常は毎時の実行が必ず取得する（volatile の約 280 件は毎サイクル取得対象になる）。
-    # ブロックが続いているときも、開いている時間（2026-11-16〜18 の実測で 33 分のうち約 3 分）に当たれば
-    # 1 回の実行で取得できる。3 時台は実行が無いので、2 時間の空きは平常。そこに 4 時間の余裕を足した。
-    # 実測がたまったら短くする（SPR-418）。
+    # 11 時間の根拠: 平常は 3 時間おきの実行が必ず取得する（リリースから 30 日以内の作品＝2026-11-29 の実測で
+    # 60 件は、毎 run 取得対象になる）。ブロックが続いているときも、開いている時間（2026-11-16〜18 の実測で
+    # 33 分のうち約 3 分）に当たれば 1 回の実行で取得できる。3 回続けて 1 件も取れなかったら鳴らす。
     #
-    # 毎時と週次フルスイープのどちらのジョブが取得しても「進んでいる」と数える（job_name で絞らず、1 系列に集約）。
+    # このメトリクスの元は run の**終わり**に出るログ（DLsite run の集計）なので、不在の起点は run の終了時刻。
+    # 終了時刻は run の長さでずれる（ふだんは開始の約 2 分後。日付が変わった最初の 0:03 の回は約 36 分後、
+    # ブロック中は最長 55 分後）。ずれを入れた間隔は次のとおりで、11h はその間に置いた値:
+    #   - 2 回続けて取れず、3 回目で取れた: 9h（最長で約 9h52m）→ 鳴らさない
+    #   - 3 回続けて取れなかった: 12h（最短で約 11h08m）→ 鳴らす
+    # 12h にすると境界ちょうどになり、鳴るのが 3 回目のあとか 4 回目のあとかが run の長さで変わる。
+    # run 途絶（7h）より長いのは、「走っているが取れていない」を、「走っていない」より後に知らせれば足りるため。
+    # SPR-418 で 6h → 11h（起動を 1h 周期 → 3h 周期にしたため。6h のままだと、1 回取れなかっただけで鳴る）。
+    # リリースから 30 日以内の作品が 0 件の時期が続くと、取得する作品が無い run が平常になり、誤発火する。
+    # そのときは、このアラートの条件を見直す（2026-11 時点では、新作は 30 日で約 60 件ある）。
+    #
+    # 定期と週次フルスイープのどちらのジョブが取得しても「進んでいる」と数える（job_name で絞らず、1 系列に集約）。
     # 不在の検知は、この時系列が 1 回でも生まれたあとでないと働かない（dlsite_run_absent と同じ注意）。
     condition_absent {
       filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dlsite_fetch_progress.id}\" resource.type=\"cloud_run_job\""
-      duration = "21600s"
+      duration = "39600s"
 
       aggregations {
         alignment_period     = "300s"
@@ -698,15 +706,15 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
 
   documentation {
     content   = <<-EOT
-    # DLsite の取得が 6 時間進んでいない
+    # DLsite の取得が 11 時間進んでいない
 
-    DLsite の取り込みのジョブで、1 件以上取得できた実行が 6 時間ありません。作品の価格・セール・新作が
+    DLsite の取り込みのジョブで、1 件以上取得できた実行が 11 時間ありません（3 回続けて取れていません）。作品の価格・セール・新作が
     更新されていません。
 
     ## まず確認すること
     実行は始まっているか、どこで止まっているか（直近の集計ログ）:
     ```bash
-    gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=~"^fetch-dlsite-unified-data" AND jsonPayload.message="DLsite run の集計"' --freshness=8h --format="table(timestamp,jsonPayload.worksFetched,jsonPayload.apiCalls,jsonPayload.stopReason,jsonPayload.rateLimitWaits,jsonPayload.rateLimitWaitSeconds)"
+    gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=~"^fetch-dlsite-unified-data" AND jsonPayload.message="DLsite run の集計"' --freshness=1d --format="table(timestamp,jsonPayload.worksFetched,jsonPayload.apiCalls,jsonPayload.stopReason,jsonPayload.rateLimitWaits,jsonPayload.rateLimitWaitSeconds)"
     ```
 
     ## 読み方
@@ -715,7 +723,7 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
     - `stopReason=rate_limit`・`rateLimitWaits` が大きい・`worksFetched=0` → DLsite（Cloudflare）にブロックされ続けている。
       応答ヘッダを確認する:
       ```bash
-      gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=~"^fetch-dlsite-unified-data" AND jsonPayload.rateLimitHeaders:*' --freshness=8h --limit=10 --format=json
+      gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=~"^fetch-dlsite-unified-data" AND jsonPayload.rateLimitHeaders:*' --freshness=1d --limit=10 --format=json
       ```
       Retry-After が 30 分を大きく超えている、または開いている時間が無くなっている場合は、待っても取れない。
       経緯と、試して効かなかった対処（固定 IP・ヘッダ）は SPR-423。ブラウザを装って判定を避ける方向は採らない
@@ -723,10 +731,10 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
       DLsite API Batch All Failed Alert / DLsite API High Failure Rate Alert を見る
 
     ## 費用の注意と、止め方
-    ブロックが続くと、ジョブは待ち時間のぶんだけ長く走る（最長 55 分 × 23 回/日。終日続くと 月 約 $38）。
+    ブロックが続くと、ジョブは待ち時間のぶんだけ長く走る（最長 55 分 × 8 回/日。終日続くと 月 約 $10）。
     「待つかどうか」を実行時に切り替える設定は無い。長引くときに取れる手段は、次の 3 つ:
 
-    1. スケジューラを一時停止する（毎時の取り込みを止める。いちばん速い）:
+    1. スケジューラを一時停止する（定期の取り込みを止める。いちばん速い）:
        gcloud scheduler jobs pause fetch-dlsite-individual-api-hourly --location=asia-northeast1
        再開は resume。**止めているあいだは、DLsite Run Absent Alert とこのアラートの両方が鳴り続ける**
        （意図して止めたなら対応不要）。
@@ -832,7 +840,7 @@ resource "google_monitoring_alert_policy" "dlsite_schema_drift" {
 # 本番の最初の 9 run は unreadable が 0 件だったので、実測にもとづく値ではない。少数の unreadable が出はじめたら、
 # ログの unreadableSample を見て決め直す。値を持つ DISTRIBUTION にしなかったのは、知りたいのが「直しどき」だけで、
 # 下限はこのフィルタを書き換えれば変えられるため（フィルタの変更は in-place の更新で、メトリクスは作り直されない）。
-# アラートは、このメトリクスが Cloud Monitoring に反映されたあと、別の apply で足す（同じ apply だと失敗する＝SPR-409）。
+# アラートは下の dlsite_listing_unreadable（メトリクスの次の apply で足した。同じ apply で足すと失敗する＝SPR-409）。
 resource "google_logging_metric" "dlsite_listing_unreadable" {
   name    = "dlsite_listing_unreadable"
   project = var.gcp_project_id
@@ -848,4 +856,76 @@ resource "google_logging_metric" "dlsite_listing_unreadable" {
     value_type   = "INT64"
     display_name = "DLsite Listing Unreadable"
   }
+}
+
+# DLsite の検索結果から価格がまとまって読めないアラート（SPR-418）
+# 取り込みは止まらない（読めない作品は個別に取り直す）ので、障害ではなく「パーサを直してほしい」の知らせ。
+resource "google_monitoring_alert_policy" "dlsite_listing_unreadable" {
+  display_name = "DLsite Listing Unreadable Alert"
+  project      = var.gcp_project_id
+  combiner     = "OR"
+
+  conditions {
+    display_name = "検索結果から価格が読めない作品が10件以上"
+
+    condition_threshold {
+      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dlsite_listing_unreadable.id}\" resource.type=\"cloud_run_job\""
+
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_RATE"
+      }
+
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+    }
+  }
+
+  # HTML の形が変わると、直すまで毎 run 鳴る（3 時間おき）。まとめて 1 件のインシデントにし、直ったら自動で閉じる。
+  alert_strategy {
+    auto_close = "86400s"
+  }
+
+  notification_channels = [
+    google_monitoring_notification_channel.email.name
+  ]
+
+  documentation {
+    content   = <<-EOT
+    # DLsite の検索結果から、価格がまとまって読めない
+
+    作品 ID の収集で取っている検索結果の HTML から、価格が読めなかった作品が 10 件以上ありました。
+    DLsite が HTML の形を変えた可能性があります。
+
+    **取り込みは止まっていません。** 価格が読めなかった作品は、その run で個別に取り直しています
+    （取り損ねない側に倒している）。ただし、読めない作品が多いほど、個別の取得が増えます
+    （全件が読めないと、毎 run 約 2,400 件・約 36 分）。急ぎではありませんが、パーサを直してください。
+
+    ## まず確認すること
+    読めなかった件数と、作品 ID のサンプル:
+    ```bash
+    gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=~"^fetch-dlsite-unified-data" AND jsonPayload.message="DLsite 検索結果と保存値の比較"' --freshness=1d --format="table(timestamp,jsonPayload.collected,jsonPayload.listingRead,jsonPayload.unreadable,jsonPayload.changed,jsonPayload.unreadableSample)"
+    ```
+
+    ## 読み方
+    - `listingRead` が 0、または `collected` より大幅に少ない → HTML の形が変わった。
+      apps/functions/src/services/dlsite/search-listing.ts の正規表現を、いまの HTML に合わせて直す
+    - `unreadable` が十数件で、いつも同じ作品 → その作品だけ表示の形が違う（価格の無い作品など）。
+      `unreadableSample` の作品を DLsite で開いて確かめる。害が小さければ、メトリクスの下限
+      （terraform/monitoring_dlsite.tf の `unreadable>=10`）を上げる
+    - 作品 ID は集まっているのに価格だけ読めない、という状態。作品 ID も集まらない場合は
+      DLsite No Data Fetched Alert が鳴る
+
+    ## 直すまでの間
+    何もしなくても、価格・セールの変化は取り損ねません（個別に取り直しているため）。
+    個別の取得が増えて DLsite のブロックが出はじめた場合は、DLsite Fetch Stalled Alert の runbook を参照。
+    EOT
+    mime_type = "text/markdown"
+  }
+
+  depends_on = [
+    google_monitoring_notification_channel.email,
+    google_logging_metric.dlsite_listing_unreadable
+  ]
 }

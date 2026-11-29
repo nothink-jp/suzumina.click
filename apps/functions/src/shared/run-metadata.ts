@@ -224,7 +224,7 @@ export async function acquireRunLock(
 /**
  * `acquireRunLock` の fail-open 版。判定そのものが失敗したら、印を取らずに true
  *
- * 印は「まれな重なり」への備えで、取れないからといって毎時の取り込みを止める理由にならない
+ * 印は「まれな重なり」への備えで、取れないからといって定期の取り込みを止める理由にならない
  * （`claimRunEventFailOpen` と同じ考え方）。
  */
 export async function acquireRunLockFailOpen(

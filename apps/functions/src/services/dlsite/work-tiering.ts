@@ -115,7 +115,8 @@ export interface TieredWorkIds {
 	stableDueIds: string[];
 	/**
 	 * stable のうち当日分 priceHistory は存在するが、検索結果で価格・割引率が保存値と違う、
-	 * または検索結果から価格が読めなかった → 今回取得対象（SPR-418）
+	 * または検索結果から価格が読めなかった → 今回取得対象（SPR-418）。
+	 * new / volatile / stableDue に当たる作品は含まない（そちらで取る）
 	 */
 	listingDueIds: string[];
 	/** stable のうち当日分 priceHistory が存在し、検索結果でも変化が無い → 今回スキップ */

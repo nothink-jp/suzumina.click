@@ -132,7 +132,7 @@ PR は「やり直しが効くか」で自己マージ可否を分ける。AI �
   - **バージョンの正は各 `package.json`**（このファイルや docs に版数を固定しない＝軸1の版ズレ防止）
 - **Firestore コレクション**: DLsite 作品は **`works`**（命名の正本。旧称や別名で参照しない。
   リネーム経緯は [ubiquitous-language.md](docs/reference/ubiquitous-language.md) を参照）
-- **整合性cron**: `checkDataIntegrity`（日曜 3:00 JST）が Circle workIds / 孤立 Creator マッピング /
+- **整合性cron**: `checkDataIntegrity`（日曜 5:00 JST）が Circle workIds / 孤立 Creator マッピング /
   Work-Circle 整合を**事後修復**。新たな非正規化はこの負債を増やす点に留意（軸1）
 - **実装の既定**: データ操作は Server Actions、表示は Server Components を優先、再利用コンポーネントは `packages/ui`
   - **Server Actions の正本は `apps/web/src/actions/`**（SPR-192 で確定。`app/*/actions.ts` の route 同居は段階的に移行）。

@@ -75,7 +75,7 @@ export const FUNCTION_RUN_BUDGET: RunBudget = {
 };
 
 /**
- * Cloud Run Jobs の予算。1 回の実行を 55 分以内で終える（毎時の起動どうしを重ねない＝SPR-358）
+ * Cloud Run Jobs の予算。1 回の実行を 55 分以内で終える（定期の起動どうしを重ねない＝SPR-358）
  *
  * - 54 分: 新しいバッチを始める最後の時刻（1 バッチは平常 約 45 秒）
  * - 55 分: 取得の締め切り

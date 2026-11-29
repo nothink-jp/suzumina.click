@@ -41,9 +41,9 @@ deploy-functions.yml は、イメージの build / push と、ジョブのイメ
 
 | ジョブ | 起動 | 役割 |
 | --- | --- | --- |
-| `fetch-dlsite-unified-data` | Cloud Scheduler（毎時 3 分・3 時台を除く） | DLsite Individual Info API から `works` を更新 |
+| `fetch-dlsite-unified-data` | Cloud Scheduler（3 時間おき＝0・3・6…時の 3 分） | DLsite Individual Info API から `works` を更新 |
 | `fetch-dlsite-unified-data-full-sweep` | Cloud Scheduler（土曜 4:15 JST） | ティア差分を無視した全件取得（取りこぼし検知） |
-| `check-data-integrity` | Cloud Scheduler（日曜 3:00 JST） | 整合性チェック（非正規化の事後修復） |
+| `check-data-integrity` | Cloud Scheduler（日曜 5:00 JST） | 整合性チェック（非正規化の事後修復） |
 
 手動で 1 回流す: `gcloud run jobs execute fetch-dlsite-unified-data --region asia-northeast1`
 

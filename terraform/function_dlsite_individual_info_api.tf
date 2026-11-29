@@ -39,41 +39,43 @@ resource "google_pubsub_topic" "dlsite_individual_api_trigger" {
   depends_on = [google_project_service.pubsub]
 }
 
-# 通常の取り込みの Cloud Scheduler（毎時 3 分・3時台を除く＝1日23回）→ ジョブ fetch-dlsite-unified-data
+# 通常の取り込みの Cloud Scheduler（3 時間おき＝0・3・6・9・12・15・18・21 時の 3 分・1 日 8 回）→ ジョブ fetch-dlsite-unified-data
 #
-# 1 回の実行は 55 分以内に終わる（アプリの予算＝process-batch.ts の JOB_RUN_BUDGET）ので、毎時の起動どうしは
+# 何を取るか（SPR-418）: 毎 run、検索結果（約 24 リクエスト）で全作品の価格と割引率を見て、変わった作品だけを
+# 個別に取り直す。リリースから 30 日以内の作品は毎 run、それ以外は 1 日 1 回（services/dlsite/work-tiering.ts）。
+# - 0:03 に走らせる理由: DLsite では多くの作品の価格が 0:00 に切り替わる。その数分後に 1 回目を走らせる。
+#   日付（JST）が変わった最初の run なので、1 日 1 回の全件の取得（約 2,400 件・約 36 分）もこの run が受け持つ。
+# - 3 時間おきの理由: 価格・セールの変化と新作の検知は、3 時間以内で足りる（ユーザーの判断）。
+#   1 時間おきのときは、セール中の作品（約 1,900 件）を毎回取り直していて、更新があるのは約 2% だった。
+#
+# 1 回の実行は 55 分以内に終わる（アプリの予算＝process-batch.ts の JOB_RUN_BUDGET）ので、起動どうしは
 # 重ならない。レート制限（429 / Retry-After つきの 404）を受けたら、ジョブが解除を待って同じ実行の中で続ける。
-# 待つ時間が残らなければ正常終了し、次の毎時の実行が継続カーソルから続きを取る。
+# 待つ時間が残らなければ正常終了し、次の実行が継続カーソルから続きを取る。
 #
-# 経緯: 2026-11-18 09:35〜17:55 JST は、10 分おき（毎時 3・13・23・33・43 分）で関数を起動していた（SPR-423 の
-# つなぎ・#1145）。DLsite（Cloudflare）が 30 分のブロックを返し続けていて、開いている約 3 分に当たる回数を
-# 増やすためだった。ブロックは同日 11:13 JST に解け、解けたあとは 1 時間に約 1,400 件（毎時 1 回のときの 5 倍）を
-# 送っていたので、毎時に戻した（#1157）。ブロックが再発しても、起動を増やして当てにいく方法には戻さない。
+# 整合性チェック（checkDataIntegrity・日曜 5:00・約 6 分。works / circles / creators を読んで事後修復する）とは、
+# 同時に走らせない（SPR-414）。3:03 の実行は遅くとも 3:58 に終わり、次は 6:03。前後に約 1 時間ずつ空く。
+# 起動の時刻を変えるときは、整合性チェックの時刻（function_data_integrity_check.tf）と合わせて見る。
 #
-# 2時間ごと → 1時間ごと（SPR-412）: DLsite のレート制限（推定 約100リクエスト/分）に合わせて
-# 取得ペースを落とした結果、1 run で取得できるのは 450件までになった（SPR-410 / SPR-411）。
-# 2時間ごと（12回/日）では 1日 5,400件で、必要量（volatile × 回数 + stable 約2,100件）に
-# 余裕が無く、stable が1日で一巡しなかった。制限は分単位で、約1時間間隔で3回続けて走らせても
-# 429 は出なかった（2026-11-15 実測）。時間単位・日単位の枠が無いことまでは未確認なので、
-# 「DLsite Rate Limited Alert」が毎 run 鳴るようなら `3 */2 * * *` に戻す（戻すのはこの1行。
-# run 途絶アラートの duration＝monitoring_dlsite.tf は 3h のままでも 2h 周期で誤発火しない）。
+# 経緯:
+# - 2026-11-15: 2 時間おき → 1 時間おき・3 時台を除く（SPR-412）。540 秒の Functions で 1 run 450 件までだったため。
+# - 2026-11-18: 10 分おきにした時期がある（SPR-423 のつなぎ・#1145。同日に毎時へ戻した＝#1157）。
+#   ブロックが再発しても、起動を増やして当てにいく方法には戻さない。
+# - 2026-11-29: 1 時間おき → 3 時間おき（SPR-418）。
 #
-# 3時台を飛ばすのは、日曜 3:00 の checkDataIntegrity（約7分・works / circles / creators を
-# 読んで事後修復する）と同時に走らせないため。2時間ごとのときは 2:03 と 4:03 で重ならなかった。
-# その関係を保つ（曜日で分けると式が2本になるので、毎日飛ばしている）。
+# リソース名とスケジューラの名前に hourly が残っているのは、改名すると作り直しになるため（中身は 3 時間おき）。
 resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_hourly" {
   project = var.gcp_project_id
   region  = var.region
   name    = "fetch-dlsite-individual-api-hourly" # 名前は互換性のため変更しない
 
-  description = "Individual Info API専用データ更新（1時間間隔・3時台を除く）"
-  schedule    = "3 0-2,4-23 * * *" # 0:03, 1:03, 2:03, 4:03 ... 23:03（3:03 は無い）
+  description = "DLsite の取り込み（3時間おき・0時3分から）"
+  schedule    = "3 */3 * * *" # 0:03, 3:03, 6:03 ... 21:03
   time_zone   = "Asia/Tokyo"
   paused      = false
 
   # ジョブの実行 API を直接呼ぶ（Pub/Sub と Eventarc を経由しない＝SPR-358）。モードはジョブの引数が持つので、
   # 本文は空の JSON（上書きは渡さない）。API は実行を始めたらすぐ返る（実行の完了は待たない）。
-  # スケジューラのリトライは既定（0 回）のまま。起動に失敗した回の続きは、次の毎時の実行が取る。
+  # スケジューラのリトライは既定（0 回）のまま。起動に失敗した回の続きは、次の定期の実行が取る。
   http_target {
     http_method = "POST"
     body        = base64encode("{}")
@@ -92,12 +94,11 @@ resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_hourly" {
 }
 
 # SPR-229 Stage②: ティア差分の取りこぼし検知を兼ねた週次フルスイープ
-# checkDataIntegrityの日曜3:00 JSTとは重ならない。通常runとは重なりうる（4:03 の run が長引いたとき）。
-# その場合は pendingFullSweep が立ち、次のサイクルでフルスイープになる（「実行中」の印で飛ばされたときと、
-# 継続中のサイクルと重なったとき＝resolveCycleInfo）。
-# 土曜4:15 JSTに設定。ジョブ fetch-dlsite-unified-data-full-sweep（引数 dlsite-full-sweep）を起動する。
-# 4:03 の毎時の実行がレート制限の待ちで走り続けていると（最長 4:58 まで）、印で飛ばされて pendingFullSweep が立つ。
-# その場合のフルスイープは、次に新しいサイクルを始める毎時の実行が行う。
+# 土曜 4:15 JST。ジョブ fetch-dlsite-unified-data-full-sweep（引数 dlsite-full-sweep）を起動する。
+# 定期の実行（3:03 と 6:03）とも、整合性チェック（日曜 5:00）とも重ならない（フルスイープは約 35 分＝4:50 ごろ終わる）。
+# 3:03 の実行がレート制限の待ちで走り続けていても、3:58 には終わる。万一重なったときは、「実行中」の印で
+# 飛ばされて pendingFullSweep が立ち、次に新しいサイクルを始める定期の実行がフルスイープを行う
+# （継続中のサイクルと重なったときも同じ＝resolveCycleInfo）。
 resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_weekly_full_sweep" {
   project = var.gcp_project_id
   region  = var.region
@@ -110,7 +111,7 @@ resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_weekly_full_s
 
   # ジョブの実行 API を直接呼ぶ（Pub/Sub と Eventarc を経由しない＝SPR-358）。モードはジョブの引数が持つので、
   # 本文は空の JSON（上書きは渡さない）。API は実行を始めたらすぐ返る（実行の完了は待たない）。
-  # スケジューラのリトライは既定（0 回）のまま。起動に失敗した回の続きは、次の毎時の実行が取る。
+  # スケジューラのリトライは既定（0 回）のまま。起動に失敗した回の続きは、次の定期の実行が取る。
   http_target {
     http_method = "POST"
     body        = base64encode("{}")

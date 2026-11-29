@@ -4,7 +4,7 @@
 # fetchDLsiteUnifiedData（Functions・540 秒）の移行先（SPR-417 / 設計は SPR-358）。レート制限（429 /
 # Retry-After つきの 404）を受けても、解除を待って同じ実行の中で続けられるように、長く走れる Jobs に移す。
 #
-# 起動するのは Cloud Scheduler（function_dlsite_individual_info_api.tf。毎時 3 分と、土曜 4:15 の週次フルスイープ）。
+# 起動するのは Cloud Scheduler（function_dlsite_individual_info_api.tf。3 時間おきと、土曜 4:15 の週次フルスイープ）。
 # 監視は monitoring_dlsite.tf。
 #
 # 設定の正本（ADR-009 の Jobs 側）:
@@ -60,11 +60,11 @@ resource "google_cloud_run_v2_job" "dlsite" {
 
       # 58 分。アプリ側の「実行中」の印の期限（apps/functions/src/endpoints/dlsite/process-batch.ts の
       # JOB_RUN_BUDGET.lockTtlMs）と **同じ値にする**。こちらを長くすると、走っている途中で印の期限が切れ、
-      # 次の毎時の起動と重なりうる。アプリは 55 分で取得を締め切る（同 fetchDeadlineMs）ので、
+      # 次の起動と重なりうる。アプリは 55 分で取得を締め切る（同 fetchDeadlineMs）ので、
       # 平常はこの timeout に当たらない。
       timeout = "3480s"
 
-      # リトライしない。失敗した実行の続きは、次の毎時の起動が継続カーソルから取る（SPR-358）。
+      # リトライしない。失敗した実行の続きは、次の起動が継続カーソルから取る（SPR-358）。
       # Jobs の既定は 3 回で、レート制限中に同じリクエストを繰り返すことになる。
       max_retries = 0
 

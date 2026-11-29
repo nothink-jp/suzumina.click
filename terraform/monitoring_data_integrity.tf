@@ -1,6 +1,6 @@
 # checkDataIntegrity（週次の整合性 cron）専用のモニタリング設定（SPR-326）
 #
-# 以前は専用の監視が無く、日曜 3:00 JST の run が失敗しても気づけなかった。
+# 以前は専用の監視が無く、週次の run（日曜 5:00 JST。2026-11 までは 3:00）が失敗しても気づけなかった。
 # 整合性 cron は非正規化の事後修復を担う（CLAUDE.md 軸1）ため、止まると Circle workIds / Creator マッピング /
 # Work-Circle の不整合が静かに積み上がる。
 #
@@ -71,7 +71,7 @@ resource "google_monitoring_alert_policy" "data_integrity_function_error" {
 
     週次の整合性チェックで ERROR ログが出力されました。この実行は失敗しており、
     Circle workIds / 孤立 Creator マッピング / Work-Circle の事後修復が行われていない可能性があります。
-    リトライはしません。次の実行は翌週日曜 3:00 JST なので、必要なら原因を直してから手動で再実行します。
+    リトライはしません。次の実行は翌週日曜 5:00 JST なので、必要なら原因を直してから手動で再実行します。
 
     ## ログ確認コマンド
     ```bash
@@ -80,7 +80,7 @@ resource "google_monitoring_alert_policy" "data_integrity_function_error" {
 
     ## 手動で再実行する
     DLsite の取り込みと重ならない時刻に実行する（SPR-414）。取り込みのジョブは 2 つある:
-    毎時（3 分から数分。ブロック中は最長 58 分まで）と、週次フルスイープ（土曜 4:15 から。全件なので長く走る）。
+    定期（0・3・6・9・12・15・18・21 時の 3 分から。日付が変わった最初の 0:03 は約 36 分、ほかは数分。ブロック中は最長 58 分まで）と、週次フルスイープ（土曜 4:15 から。全件なので長く走る）。
     どちらも走っていないこと（直近の実行に COMPLETION_TIME が入っていること）を確かめてから:
     ```bash
     gcloud run jobs executions list --job fetch-dlsite-unified-data --region asia-northeast1 --limit 1
