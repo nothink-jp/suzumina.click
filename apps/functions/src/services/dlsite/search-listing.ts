@@ -25,8 +25,10 @@ export interface SearchListingItem {
 
 /** 作品 1 件ぶんの HTML の始まり。作品 ID もここから読む */
 const LISTING_ITEM_START = /data-list_item_product_id="(RJ\d{6,8})"/g;
-/** 現在の価格。クラス名が `work_price` で終わる要素（`work_price_wrap` などを除く）の中の数字 */
-const CURRENT_PRICE = /<span class="work_price\s*">[\s\S]*?class="work_price_base">([\d,]+)</;
+/** 現在価格ブロック本体（この中だけから現在価格を読む） */
+const CURRENT_PRICE = /<span class="work_price\s*">([\s\S]*?)<\/span>/;
+/** 現在価格ブロック内の価格数字 */
+const CURRENT_PRICE_BASE = /class="work_price_base">([\d,]+)</;
 /** 割引前の価格（取り消し線） */
 const ORIGINAL_PRICE = /<span class="strike\s*">[\s\S]*?class="work_price_base">([\d,]+)</;
 /** 割引率 */
@@ -39,7 +41,10 @@ function parseYen(text: string | undefined): number | undefined {
 }
 
 function parseListingItem(itemHtml: string): SearchListingItem | undefined {
-	const price = parseYen(CURRENT_PRICE.exec(itemHtml)?.[1]);
+	const currentPriceHtml = CURRENT_PRICE.exec(itemHtml)?.[1];
+	const price = parseYen(
+		currentPriceHtml === undefined ? undefined : CURRENT_PRICE_BASE.exec(currentPriceHtml)?.[1],
+	);
 	if (price === undefined) return undefined;
 
 	const rateText = DISCOUNT_RATE.exec(itemHtml)?.[1];
