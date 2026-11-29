@@ -59,7 +59,9 @@ export function readCanonicalVersion(pkg) {
  * @returns {string[]} 不一致の説明。`FROM node:` が 1 つも無いのも不一致として扱う
  */
 export function checkDockerfile(path, dockerfile, canonical) {
-	const froms = [...dockerfile.matchAll(/^FROM\s+node:(\S+)/gim)].map((m) => m[1]);
+	const froms = [
+		...dockerfile.matchAll(/^\s*FROM(?:\s+--[^\s=]+(?:=[^\s]+)?)*\s+node:(\S+)/gim),
+	].map((m) => m[1]);
 	if (froms.length === 0) return [`${path} に FROM node:<ver> が見つかりません`];
 	return froms
 		.filter((tag) => tag.split("-")[0] !== canonical)
@@ -153,6 +155,34 @@ export function checkBiomeSchema(path, biomeJson, canonical) {
 }
 
 /**
+ * YAML の 1 行から、引用符の外側にあるインラインコメント（# 以降）を取り除く。
+ * YAML でコメントになる # は行頭か空白の直後だけ（`${#ARGS}` や `a#b` はコメントではない）。
+ * 取りこぼすと版の見逃し＝fail-open になるので、ここは YAML の規則より広げない。
+ * @param {string} line
+ * @returns {string}
+ */
+function stripYamlInlineComment(line) {
+	let inSingle = false;
+	let inDouble = false;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (ch === "'" && !inDouble) {
+			inSingle = !inSingle;
+			continue;
+		}
+		if (ch === '"' && !inSingle) {
+			const escaped = i > 0 && line[i - 1] === "\\";
+			if (!escaped) inDouble = !inDouble;
+			continue;
+		}
+		if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+			return line.slice(0, i);
+		}
+	}
+	return line;
+}
+
+/**
  * @param {string} path リポジトリルートからの相対パス（メッセージ用）
  * @param {string} body workflow / action.yml の本文
  * @returns {string[]} リテラルの版を書いている行
@@ -162,7 +192,8 @@ export function checkWorkflow(path, body) {
 		.split("\n")
 		.map((line, i) => ({ line, no: i + 1 }))
 		.filter(({ line }) => !line.trimStart().startsWith("#"))
-		.filter(({ line }) => LITERAL_VERSION_PATTERNS.some((p) => p.test(line)))
+		.map(({ line, no }) => ({ line, no, code: stripYamlInlineComment(line) }))
+		.filter(({ code }) => LITERAL_VERSION_PATTERNS.some((p) => p.test(code)))
 		.map(
 			({ line, no }) =>
 				`${path}:${no}: Node の版をリテラルで書いています（正本から導く）: ${line.trim()}`,
