@@ -658,20 +658,27 @@ resource "google_logging_metric" "dlsite_fetch_progress" {
 
 # DLsite の取得が進んでいないアラート（SPR-417）
 # 「DLsite Rate Limited」（ブロックのたびに鳴る）の置き換え。ジョブはブロックを待って続けるので、鳴らすのは
-# 「12 時間、1 件も取得できた run が無い」とき。
+# 「11 時間、1 件も取得できた run が無い」とき。
 resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
   display_name = "DLsite Fetch Stalled Alert"
   project      = var.gcp_project_id
   combiner     = "OR"
 
   conditions {
-    display_name = "12時間以上、1件も取得できていない"
+    display_name = "11時間以上、1件も取得できていない"
 
-    # 12 時間の根拠: 平常は 3 時間おきの実行が必ず取得する（リリースから 30 日以内の作品＝2026-11-29 の実測で
+    # 11 時間の根拠: 平常は 3 時間おきの実行が必ず取得する（リリースから 30 日以内の作品＝2026-11-29 の実測で
     # 60 件は、毎 run 取得対象になる）。ブロックが続いているときも、開いている時間（2026-11-16〜18 の実測で
-    # 33 分のうち約 3 分）に当たれば 1 回の実行で取得できる。3 回続けて 1 件も取れなかった（間隔 12h）ら鳴らす。
+    # 33 分のうち約 3 分）に当たれば 1 回の実行で取得できる。3 回続けて 1 件も取れなかったら鳴らす。
+    #
+    # このメトリクスの元は run の**終わり**に出るログ（DLsite run の集計）なので、不在の起点は run の終了時刻。
+    # 終了時刻は run の長さでずれる（ふだんは開始の約 2 分後。日付が変わった最初の 0:03 の回は約 36 分後、
+    # ブロック中は最長 55 分後）。ずれを入れた間隔は次のとおりで、11h はその間に置いた値:
+    #   - 2 回続けて取れず、3 回目で取れた: 9h（最長で約 9h52m）→ 鳴らさない
+    #   - 3 回続けて取れなかった: 12h（最短で約 11h08m）→ 鳴らす
+    # 12h にすると境界ちょうどになり、鳴るのが 3 回目のあとか 4 回目のあとかが run の長さで変わる。
     # run 途絶（7h）より長いのは、「走っているが取れていない」を、「走っていない」より後に知らせれば足りるため。
-    # SPR-418 で 6h → 12h（起動を 1h 周期 → 3h 周期にしたため。6h のままだと、1 回取れなかっただけで鳴る）。
+    # SPR-418 で 6h → 11h（起動を 1h 周期 → 3h 周期にしたため。6h のままだと、1 回取れなかっただけで鳴る）。
     # リリースから 30 日以内の作品が 0 件の時期が続くと、取得する作品が無い run が平常になり、誤発火する。
     # そのときは、このアラートの条件を見直す（2026-11 時点では、新作は 30 日で約 60 件ある）。
     #
@@ -679,7 +686,7 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
     # 不在の検知は、この時系列が 1 回でも生まれたあとでないと働かない（dlsite_run_absent と同じ注意）。
     condition_absent {
       filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dlsite_fetch_progress.id}\" resource.type=\"cloud_run_job\""
-      duration = "43200s"
+      duration = "39600s"
 
       aggregations {
         alignment_period     = "300s"
@@ -699,9 +706,9 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
 
   documentation {
     content   = <<-EOT
-    # DLsite の取得が 12 時間進んでいない
+    # DLsite の取得が 11 時間進んでいない
 
-    DLsite の取り込みのジョブで、1 件以上取得できた実行が 12 時間ありません。作品の価格・セール・新作が
+    DLsite の取り込みのジョブで、1 件以上取得できた実行が 11 時間ありません（3 回続けて取れていません）。作品の価格・セール・新作が
     更新されていません。
 
     ## まず確認すること
