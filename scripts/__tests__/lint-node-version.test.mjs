@@ -51,6 +51,25 @@ describe("checkDockerfile", () => {
 		assert.equal(checkDockerfile("apps/web/Dockerfile", "FROM node:24\n", "24.22.1").length, 1);
 	});
 
+	it("FROM の --platform などのフラグを挟んでも比べる", () => {
+		assert.deepEqual(
+			checkDockerfile(
+				"apps/web/Dockerfile",
+				"FROM --platform=linux/amd64 node:24.22.1-alpine AS base\n",
+				"24.22.1",
+			),
+			[],
+		);
+		assert.equal(
+			checkDockerfile(
+				"apps/web/Dockerfile",
+				"FROM --platform=linux/amd64 node:24.23.0-alpine AS base\n",
+				"24.22.1",
+			).length,
+			1,
+		);
+	});
+
 	it("FROM node: が無いのは不一致として扱う", () => {
 		assert.equal(checkDockerfile("apps/web/Dockerfile", "FROM alpine:3\n", "24.22.1").length, 1);
 	});
@@ -196,5 +215,17 @@ describe("checkWorkflow", () => {
 
 	it("コメント行は見ない", () => {
 		assert.deepEqual(checkWorkflow("x.yml", "          # 以前は --runtime nodejs22 だった\n"), []);
+	});
+
+	it("行末コメントの中の版は見ない（引用符の中の # はコメント扱いしない）", () => {
+		assert.deepEqual(
+			checkWorkflow(
+				"x.yml",
+				"          node-version-file: package.json # 以前は node-version: 24\n",
+			),
+			[],
+		);
+		assert.equal(checkWorkflow("x.yml", "          node-version: 24 # 固定\n").length, 1);
+		assert.equal(checkWorkflow("x.yml", '          run: echo "#" && node-version: 24\n').length, 1);
 	});
 });
