@@ -5,12 +5,17 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
 	resolve: {
 		alias: {
-			"@suzumina.click/shared-types": resolve(__dirname, "../shared-types/src/index.ts"),
+			"@suzumina.click/shared-types": resolve(import.meta.dirname, "../shared-types/src/index.ts"),
 		},
 	},
 	test: {
 		globals: true,
 		environment: "happy-dom",
+		// happy-dom は外部 script を読まず、既定では読み込みごとに DOMException をスタック付きで console へ出す
+		// （YouTube iframe_api ローダーで毎回出るノイズ）。ローダーは load/error を見ないので成功扱いにして黙らせる
+		environmentOptions: {
+			happyDOM: { settings: { handleDisabledFileLoadingAsSuccess: true } },
+		},
 		setupFiles: ["./vitest.setup.ts"],
 		coverage: {
 			// `vitest run`（= pnpm test / verify / CI）で常に閾値を強制する（SPR-151）

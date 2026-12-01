@@ -3,7 +3,7 @@
 能動ルール（pnpm のみ・`pnpm verify`・kebab-case・`__tests__`・Conventional Commits・Entity 化のゲート・
 セルフマージ・ポリシー・ローカル Firestore の使い分け）の正本は [CLAUDE.md](../../CLAUDE.md)。
 ここには**コードや設定から即座には読み取れない運用判断と層の意図**だけを置く。
-版数・件数・カバレッジ値は書かない（正本は各 `package.json` / `vitest.config.ts`）。
+版数・件数・カバレッジ値は書かない（正本は各 `package.json` / `vitest.config.mts`）。
 
 ## Git worktree での並行開発（Claude Code）
 

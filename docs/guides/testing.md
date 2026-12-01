@@ -15,9 +15,9 @@
 
 ### Unit（Vitest）
 
-- 設定は各パッケージの `vitest.config.ts`（[web](../../apps/web/vitest.config.ts) /
-  [functions](../../apps/functions/vitest.config.ts) / [shared-types](../../packages/shared-types/vitest.config.ts) /
-  [ui](../../packages/ui/vitest.config.ts)）。**カバレッジは常時有効で、閾値はパッケージごとに異なる**
+- 設定は各パッケージの `vitest.config.mts`（[web](../../apps/web/vitest.config.mts) /
+  [functions](../../apps/functions/vitest.config.mts) / [shared-types](../../packages/shared-types/vitest.config.mts) /
+  [ui](../../packages/ui/vitest.config.mts)）。**カバレッジは常時有効で、閾値はパッケージごとに異なる**
   （値は各ファイルが正本。`pnpm test` だけで閾値割れは fail する）
 - Firestore はモックする（実接続しない）。web は `@/lib/firestore` を `vi.mock` するのが通例
 - **認証は抽象だけをモックする**: サーバ側は `vi.mock("@/lib/auth/server")` を宣言したうえで

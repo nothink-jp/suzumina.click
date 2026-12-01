@@ -6,7 +6,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
 	test: {
 		name: "functions",
-		root: resolve(__dirname, "."),
+		root: resolve(import.meta.dirname, "."),
 		environment: "node",
 		globals: true,
 		testTimeout: 5000,
@@ -47,9 +47,9 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: {
-			"@": resolve(__dirname, "./src"),
+			"@": resolve(import.meta.dirname, "./src"),
 			"@suzumina.click/shared-types": resolve(
-				__dirname,
+				import.meta.dirname,
 				"../../packages/shared-types/src/index.ts",
 			),
 		},
