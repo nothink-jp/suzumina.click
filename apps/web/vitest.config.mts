@@ -8,6 +8,12 @@ export default defineConfig({
 	test: {
 		globals: true,
 		environment: "happy-dom",
+		// happy-dom は外部 script を読まず、既定では読み込みごとに DOMException をスタック付きで console へ出す
+		// （YouTube iframe_api / Turnstile api.js で毎回出るノイズ）。成功扱いにしても、Turnstile ローダーは
+		// window.turnstile が無ければ load でも reject するので、テストで観測できる結果は変わらない
+		environmentOptions: {
+			happyDOM: { settings: { handleDisabledFileLoadingAsSuccess: true } },
+		},
 		setupFiles: ["./vitest.setup.ts"],
 		// 標準エラー出力を抑制
 		silent: true,
@@ -69,11 +75,11 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: {
-			"@": path.resolve(__dirname, "./src"),
+			"@": path.resolve(import.meta.dirname, "./src"),
 			// server-only は react-server 条件以外で import すると throw する。テストは RSC 外で走るため空モジュールに逃がす
-			"server-only": path.resolve(__dirname, "./node_modules/server-only/empty.js"),
+			"server-only": path.resolve(import.meta.dirname, "./node_modules/server-only/empty.js"),
 			"@suzumina.click/shared-types": path.resolve(
-				__dirname,
+				import.meta.dirname,
 				"../../packages/shared-types/src/index.ts",
 			),
 		},

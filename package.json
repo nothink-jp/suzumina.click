@@ -37,8 +37,6 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
-		"@secretlint/secretlint-rule-pattern": "^13.1.0",
-		"@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
 		"@typescript/native-preview": "7.0.0-dev.20260707.2",
 		"@vitest/coverage-v8": "^5.1.2",
 		"knip": "^6.48.0",

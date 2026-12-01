@@ -70,6 +70,6 @@ export function groupByVideo(buttons: AudioButtonPlainObject[], cap: number): Bu
 }
 
 function latestCreatedAt(buttons: AudioButtonPlainObject[]): string {
-	// createdAt は ISO string（audioButtons の時刻規約）のため文字列比較で最新を選べる
+	// biome-ignore lint/complexity/useMathMinMax: createdAt は ISO string（audioButtons の時刻規約）。文字列比較で最新を選ぶので Math.max（数値化して NaN）には置き換えられない
 	return buttons.reduce((max, b) => (b.createdAt > max ? b.createdAt : max), "");
 }

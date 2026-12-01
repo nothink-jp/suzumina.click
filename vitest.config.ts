@@ -6,10 +6,10 @@ export default defineConfig({
 	test: {
 		// Workspace projects configuration
 		projects: [
-			"apps/functions/vitest.config.ts",
-			"apps/web/vitest.config.ts",
-			"packages/shared-types/vitest.config.ts",
-			"packages/ui/vitest.config.ts",
+			"apps/functions/vitest.config.mts",
+			"apps/web/vitest.config.mts",
+			"packages/shared-types/vitest.config.mts",
+			"packages/ui/vitest.config.mts",
 		],
 	},
 });
