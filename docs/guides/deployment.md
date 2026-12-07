@@ -26,10 +26,10 @@
 | 関数 | トリガートピック | 役割 |
 | --- | --- | --- |
 | `fetchYouTubeVideos` | `youtube-video-fetch-trigger` | YouTube 動画の取得 |
-| `fetchDLsiteUnifiedData` | `dlsite-individual-api-trigger` | **どこからも起動されない**（戻すときの受け皿。SPR-419 で撤去）。DLsite の取り込みは下の Cloud Run Jobs |
-| `checkDataIntegrity` | `data-integrity-check-trigger` | **どこからも起動されない**（戻すときの受け皿。SPR-419 で撤去）。整合性チェックは下の Cloud Run Jobs |
 
-Gen2 のため実体は Cloud Run サービス（名前は小文字: `fetchyoutubevideos` 等）。ログもこのサービス名で引く。
+Functions として動くのは YouTube だけ。DLsite の取り込みと整合性チェックは下の Cloud Run Jobs（関数としてのデプロイは SPR-419 でやめた）。
+
+Gen2 のため実体は Cloud Run サービス（名前は小文字: `fetchyoutubevideos`）。ログもこのサービス名で引く。
 
 ### Cloud Run Jobs（DLsite の取り込み・整合性チェック）
 

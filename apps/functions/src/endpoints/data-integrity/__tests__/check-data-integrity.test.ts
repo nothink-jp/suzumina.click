@@ -2,28 +2,18 @@
  * データ整合性チェックのテスト
  */
 
-import type { CloudEvent } from "@google-cloud/functions-framework";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 // Firestoreモック
 vi.mock("../../../infrastructure/database/firestore", () => {
 	const mockCollection = vi.fn();
 	const mockBatch = vi.fn();
-	// SPR-369: claimRunEvent（shared/run-metadata）が使うトランザクション。既定は「初めて見る id」
-	const transaction = {
-		get: vi.fn().mockResolvedValue({ exists: false }),
-		update: vi.fn(),
-		set: vi.fn(),
-	};
-	const runTransaction = vi.fn(async (fn: (tx: typeof transaction) => unknown) => fn(transaction));
 
 	return {
 		default: {
 			collection: mockCollection,
 			batch: mockBatch,
-			runTransaction,
 		},
-		__transaction: transaction,
 		Timestamp: {
 			now: vi.fn(() => ({
 				toDate: () => new Date(),
@@ -41,7 +31,7 @@ vi.mock("../../../shared/logger", () => ({
 
 import firestore from "../../../infrastructure/database/firestore";
 // テスト対象をインポート（モックの後）
-import { checkDataIntegrity } from "../check-data-integrity";
+import { runIntegrityCheckWithReport } from "../check-data-integrity";
 import { runIntegrityCheck } from "../run-integrity-check";
 
 // モック関数をvitestから取得
@@ -57,17 +47,9 @@ const mockDelete = vi.fn();
 const mockCommit = vi.fn();
 const mockSet = vi.fn();
 
-describe("checkDataIntegrity", () => {
-	const mockEvent: CloudEvent<unknown> = {
-		specversion: "1.0",
-		type: "google.pubsub.topic.publish",
-		source: "test",
-		subject: "test",
-		id: "test-id",
-		time: new Date().toISOString(),
-		datacontenttype: "application/json",
-		data: {},
-	};
+describe("runIntegrityCheckWithReport", () => {
+	/** ジョブの入口（jobs/run-job.ts）が渡す起動元の情報 */
+	const trigger = { jobMode: "integrity", execution: "check-data-integrity-test" };
 
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -122,7 +104,7 @@ describe("checkDataIntegrity", () => {
 			return {};
 		});
 
-		await checkDataIntegrity(mockEvent);
+		await runIntegrityCheckWithReport(trigger);
 
 		// 結果が保存されたことを確認
 		expect(mockSet).toHaveBeenCalledWith(
@@ -202,7 +184,7 @@ describe("checkDataIntegrity", () => {
 			return {};
 		});
 
-		await checkDataIntegrity(mockEvent);
+		await runIntegrityCheckWithReport(trigger);
 
 		// バッチ更新が呼ばれたことを確認
 		expect(mockUpdate).toHaveBeenCalledWith(
@@ -352,7 +334,7 @@ describe("checkDataIntegrity", () => {
 			return mockWorkDoc1;
 		});
 
-		await checkDataIntegrity(mockEvent);
+		await runIntegrityCheckWithReport(trigger);
 
 		// work2のマッピングが削除されたことを確認
 		expect(mockDelete).toHaveBeenCalled();
@@ -451,7 +433,7 @@ describe("checkDataIntegrity", () => {
 			return {};
 		});
 
-		await checkDataIntegrity(mockEvent);
+		await runIntegrityCheckWithReport(trigger);
 
 		// バッチでの作成が呼ばれたことを確認（結果保存のset呼び出しも含む）
 		expect(mockSet).toHaveBeenCalled();
@@ -514,54 +496,5 @@ describe("checkDataIntegrity", () => {
 		// 書き込み系は一切呼ばれない（commit / 結果保存の set）
 		expect(mockCommit).not.toHaveBeenCalled();
 		expect(mockSet).not.toHaveBeenCalled();
-	});
-});
-
-const transactionMock = (
-	vi.mocked(await import("../../../infrastructure/database/firestore")) as unknown as {
-		__transaction: Record<"get" | "update" | "set", ReturnType<typeof vi.fn>>;
-	}
-).__transaction;
-const logger = vi.mocked(await import("../../../shared/logger"));
-
-describe("checkDataIntegrity: 重複配信（SPR-369）", () => {
-	function eventWithId(id: string): CloudEvent<unknown> {
-		return { specversion: "1.0", type: "google.pubsub.topic.publish", source: "test", id };
-	}
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-		mockCollection.mockImplementation(() => ({ doc: vi.fn(() => ({})) }));
-	});
-
-	it("記録済みの event.id なら全件スキャンを走らせず、例外も投げずに正常終了する（= ack）", async () => {
-		transactionMock.get.mockResolvedValueOnce({
-			exists: true,
-			data: () => ({ recentEventIds: ["message-dup"] }),
-		});
-
-		await expect(checkDataIntegrity(eventWithId("message-dup"))).resolves.toBeUndefined();
-
-		expect(mockCollection).not.toHaveBeenCalledWith("circles");
-		expect(mockCollection).not.toHaveBeenCalledWith("works");
-		expect(logger.warn).toHaveBeenCalledWith("重複配信のためデータ整合性チェックをスキップ", {
-			eventId: "message-dup",
-		});
-	});
-
-	it("初めて見る event.id なら dataIntegrityCheck doc に記録してから run を始める", async () => {
-		transactionMock.get.mockResolvedValueOnce({ exists: false });
-
-		// 記録後の本処理は既存テストが検証済み。ここでは記録と開始ログまでを見る
-		await checkDataIntegrity(eventWithId("message-new")).catch(() => undefined);
-
-		expect(mockCollection).toHaveBeenCalledWith("dlsiteMetadata");
-		expect(transactionMock.set).toHaveBeenCalledWith(expect.anything(), {
-			recentEventIds: ["message-new"],
-		});
-		expect(logger.info).toHaveBeenCalledWith(
-			"データ整合性チェックを開始",
-			expect.objectContaining({ eventId: "message-new" }),
-		);
 	});
 });

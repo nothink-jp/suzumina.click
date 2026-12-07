@@ -3,7 +3,7 @@
  *
  * メタデータ doc（dlsiteMetadata/unified_data_collection_metadata）の取得/更新と、
  * 継続 cursor（batchProcessingMode/currentBatch/allWorkIds）の読み取り・初期化・完了クリア、
- * 重複配信の判定に使う doc の指定（recentEventIds・SPR-368。判定は shared/run-metadata）を担う。
+ * 「実行中」の印を持たせる doc の指定（SPR-417）を担う。
  * バッチループ中の cursor 逐次更新はオーケストレータ（run-unified-data-collection.ts）が行う。
  */
 
@@ -11,11 +11,7 @@ import type { CollectionMetadata } from "@suzumina.click/shared-types";
 import { Timestamp } from "../../infrastructure/database/firestore";
 import { withClearedUndefined } from "../../shared/firestore-write";
 import * as logger from "../../shared/logger";
-import {
-	createRunMetadataStore,
-	type RunEventClaimOptions,
-	type RunLockOptions,
-} from "../../shared/run-metadata";
+import { createRunMetadataStore, type RunLockOptions } from "../../shared/run-metadata";
 import { BATCH_SIZE } from "./process-batch";
 
 // 統合メタデータ保存用の定数
@@ -44,22 +40,6 @@ const unifiedMetadataStore = createRunMetadataStore<CollectionMetadata>({
 	createInitial: createInitialUnifiedMetadata,
 	sanitizeUpdate: withClearedUndefined,
 });
-
-/**
- * SPR-368: 重複配信の判定（`claimRunEventFailOpen`）に使う doc と保持件数
- *
- * 保持 5 件: 重複は元の push から最大 16 分ほど遅れて届く（実測）。週次フルスイープは通常 run の
- * 12 分後に別メッセージで届くため、1 件だけだと「通常 run の重複がフルスイープ開始後に届く」
- * ケースを取りこぼす。1 時間毎の run なら 5 件で約 4 時間分を覆う（重複の遅れ 16 分に対して十分）。
- * `isInProgress` では代わりにならない: 順番待ちの重複は元の run が終わってから処理されるため、
- * その時点で `isInProgress` はもう false になっている。
- */
-export const unifiedRunEventClaim: RunEventClaimOptions = {
-	collection: METADATA_COLLECTION,
-	docId: UNIFIED_METADATA_DOC_ID,
-	limit: 5,
-	createInitial: createInitialUnifiedMetadata,
-};
 
 /** SPR-417: 「実行中」の印（`runLock`）を持たせる doc。継続 cursor と同じメタデータ doc */
 export const unifiedRunLock: RunLockOptions = {

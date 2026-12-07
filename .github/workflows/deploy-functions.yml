@@ -23,7 +23,7 @@ permissions:
 
 # 短時間に複数PRがmainへ連続マージされると、前のデプロイが進行中のまま次のrunが
 # gcloud functions deploy を叩き、GCP側が "unable to queue the operation" (409) で
-# 全関数デプロイを拒否する（2026-07-04 実測）。cancel-in-progress: false は「実行中の run」
+# デプロイを拒否する（2026-07-04 実測）。cancel-in-progress: false は「実行中の run」
 # を打ち切らないという意味（待たせて完走させる＝進行中のデプロイが部分適用のまま終わるのを防ぐ）。
 # 待機中(pending)の run は仕様上、後続pushで古い方が置き換わり得るが、最終的にmainの
 # 最新状態がデプロイされればよいユースケースなので問題ない。
@@ -122,13 +122,15 @@ jobs:
           # 環境変数として保存（BUCKET_NAME の export は zip 手動 GC 撤去で不要化＝SPR-96）
           echo "DEPLOYMENT_SOURCE=gs://$BUCKET_NAME/$ARCHIVE_NAME" >> $GITHUB_ENV
 
-      - name: Deploy functions in parallel
+      # Functions としてデプロイするのは fetchYouTubeVideos だけ。DLsite の取り込みと整合性チェックは
+      # Cloud Run Jobs で動く（下の「Update jobs to the pushed image」。関数としてのデプロイは SPR-419 でやめた）。
+      - name: Deploy fetchYouTubeVideos
         env:
           # ビルドは専用 SA で行う（SPR-373）。未指定だと compute default SA（editor / 全 secret の読み取りを持つ）が
           # ビルドを実行し、デプロイ SA はその actAs を通じて同じ権限でコードを動かせた。権限は iam.tf の functions_build_sa。
           BUILD_SERVICE_ACCOUNT: projects/${{ secrets.GCP_PROJECT_ID }}/serviceAccounts/functions-build-sa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
         run: |
-          echo "🚀 Deploying functions in parallel..."
+          echo "🚀 Deploying fetchYouTubeVideos..."
 
           # ランタイムは devEngines.runtime の major から導く（正本は 1 か所＝SPR-405。ここに版を書くと drift する）
           NODE_RUNTIME="nodejs$(node -p "require('./package.json').devEngines.runtime.version.split('.')[0]")"
@@ -139,15 +141,11 @@ jobs:
           #
           # kill switch（*_ENABLED）は既定値 true を明示している。src は「"false" 以外なら有効」と読む。
           # 障害時の即時切替は Cloud Run 側の env を直接更新する（ソースの再デプロイ不要・新リビジョンが立つ）:
-          #   gcloud run services update <service> --region asia-northeast1 --update-env-vars <KEY>=false
-          #   （<service> は関数名の小文字: fetchdlsiteunifieddata / fetchyoutubevideos）
+          #   gcloud run services update fetchyoutubevideos --region asia-northeast1 --update-env-vars <KEY>=false
           # この手動切替は次のデプロイで true に戻る。切ったまま main をデプロイし続けるなら、
           # 下の値を false に変えて PR でマージする。
+          # （DLsite のジョブの kill switch＝DLSITE_TIER_FILTERING_ENABLED は Terraform が正本: terraform/job_dlsite.tf）
           #
-          # 各関数のデプロイを並列実行
-          declare -A deploy_pids
-          
-          # fetchYouTubeVideos
           # メモリ 512Mi の理由（SPR-235・2026-07 実測）: 旧設定 256Mi では memory utilization が
           # 常時 0.86〜1.00 で張り付き、2026-07-23 に OOM でインスタンスが強制終了した。
           # SPR-266 の fast_recheck（15分毎）投入でインスタンスが常時ウォームになり、
@@ -168,68 +166,7 @@ jobs:
             --max-instances 3 \
             --service-account fetch-youtube-videos-sa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com \
             --build-service-account "$BUILD_SERVICE_ACCOUNT" \
-            --quiet &
-          deploy_pids["fetchYouTubeVideos"]=$!
-          
-          # fetchDLsiteUnifiedData
-          # timeout 540s の理由（SPR-318）: 旧 300s では run が構造的に上限を超え、
-          # 超過後のリクエスト外実行（CPU スロットリング下）で Individual Info API が
-          # 15 秒タイムアウトを連発していた（失敗率アラートの実発火要因）。
-          # アプリ側の打ち切りは MAX_EXECUTION_TIME=480s（process-batch.ts・run 起動時点基準）。
-          # 並列度（MAX_CONCURRENT_API_REQUESTS）も process-batch.ts の定数が正本で、env では変えない。
-          gcloud functions deploy fetchDLsiteUnifiedData \
-            --gen2 \
-            --source ${{ env.DEPLOYMENT_SOURCE }} \
-            --runtime "$NODE_RUNTIME" \
-            --entry-point fetchDLsiteUnifiedData \
-            --trigger-topic dlsite-individual-api-trigger \
-            --region asia-northeast1 \
-            --project ${{ secrets.GCP_PROJECT_ID }} \
-            --set-env-vars NODE_ENV=production,FUNCTION_SIGNATURE_TYPE=cloudevent,FUNCTION_TARGET=fetchDLsiteUnifiedData,DLSITE_TIER_FILTERING_ENABLED=true \
-            --memory 512Mi \
-            --timeout 540s \
-            --max-instances 1 \
-            --service-account fetch-dlsite-individual-api-sa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com \
-            --build-service-account "$BUILD_SERVICE_ACCOUNT" \
-            --quiet &
-          deploy_pids["fetchDLsiteUnifiedData"]=$!
-          
-          # checkDataIntegrity
-          gcloud functions deploy checkDataIntegrity \
-            --gen2 \
-            --source ${{ env.DEPLOYMENT_SOURCE }} \
-            --runtime "$NODE_RUNTIME" \
-            --entry-point checkDataIntegrity \
-            --trigger-topic data-integrity-check-trigger \
-            --region asia-northeast1 \
-            --project ${{ secrets.GCP_PROJECT_ID }} \
-            --set-env-vars NODE_ENV=production,FUNCTION_SIGNATURE_TYPE=cloudevent,FUNCTION_TARGET=checkDataIntegrity \
-            --memory 512Mi \
-            --timeout 540s \
-            --max-instances 1 \
-            --service-account data-integrity-check-sa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com \
-            --build-service-account "$BUILD_SERVICE_ACCOUNT" \
-            --ingress-settings internal-only \
-            --quiet &
-          deploy_pids["checkDataIntegrity"]=$!
-          
-          # 全デプロイの完了を待つ
-          failed=false
-          for func_name in "${!deploy_pids[@]}"; do
-            if wait ${deploy_pids[$func_name]}; then
-              echo "✅ $func_name deployed successfully"
-            else
-              echo "❌ $func_name deployment failed"
-              failed=true
-            fi
-          done
-          
-          if $failed; then
-            echo "❌ Some deployments failed"
-            exit 1
-          else
-            echo "🎉 All functions deployed successfully"
-          fi
+            --quiet
 
       # Cloud Run Jobs 用のイメージ（SPR-415 / 設計は SPR-358）。Functions のデプロイとは別物で、
       # Functions はこのイメージを使わない。置き場所と掃除（cleanup_policies）の正本は
@@ -289,7 +226,7 @@ jobs:
           # Cloud Functions リビジョンのクリーンアップ
           echo "🧹 Cleaning up old Cloud Functions revisions..."
           
-          FUNCTIONS=("fetchyoutubevideos" "fetchdlsiteunifieddata" "checkdataintegrity")
+          FUNCTIONS=("fetchyoutubevideos")
           KEEP_COUNT=3
           
           for function_name in "${FUNCTIONS[@]}"; do
