@@ -4,7 +4,7 @@
 # fetchDLsiteUnifiedData（Functions・540 秒）の移行先（SPR-417 / 設計は SPR-358）。レート制限（429 /
 # Retry-After つきの 404）を受けても、解除を待って同じ実行の中で続けられるように、長く走れる Jobs に移す。
 #
-# 起動するのは Cloud Scheduler（function_dlsite_individual_info_api.tf。3 時間おきと、土曜 4:15 の週次フルスイープ）。
+# 起動するのは Cloud Scheduler（scheduler_dlsite.tf。3 時間おきと、土曜 4:15 の週次フルスイープ）。
 # 監視は monitoring_dlsite.tf。
 #
 # 設定の正本（ADR-009 の Jobs 側）:

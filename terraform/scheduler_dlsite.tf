@@ -6,7 +6,6 @@
 #
 # 旧 Functions（fetchDLsiteUnifiedData）と、そのための Pub/Sub トピック（dlsite-individual-api-trigger）・
 # publisher の権限は SPR-419 で撤去した。Functions へ戻す経路は無い。
-# ファイル名に function が残っているのは、改名の差分を増やさないため（中身はスケジューラ）。
 # ==============================================================================
 
 locals {
@@ -32,7 +31,7 @@ locals {
 #
 # 整合性チェック（checkDataIntegrity・日曜 5:00・約 6 分。works / circles / creators を読んで事後修復する）とは、
 # 同時に走らせない（SPR-414）。3:03 の実行は遅くとも 3:58 に終わり、次は 6:03。前後に約 1 時間ずつ空く。
-# 起動の時刻を変えるときは、整合性チェックの時刻（function_data_integrity_check.tf）と合わせて見る。
+# 起動の時刻を変えるときは、整合性チェックの時刻（scheduler_data_integrity.tf）と合わせて見る。
 #
 # 経緯:
 # - 2026-11-15: 2 時間おき → 1 時間おき・3 時台を除く（SPR-412）。540 秒の Functions で 1 run 450 件までだったため。

@@ -69,9 +69,8 @@
 ## データ収集スケジュール（cron → Function / ジョブ → 書き込み先）
 
 cron の正本は Terraform の Cloud Scheduler（[`scheduler.tf`](../../terraform/scheduler.tf) /
-[`function_dlsite_individual_info_api.tf`](../../terraform/function_dlsite_individual_info_api.tf) /
-[`function_data_integrity_check.tf`](../../terraform/function_data_integrity_check.tf)）。
-後ろの 2 つは、名前は function だが、中身はジョブを起動するスケジューラ。
+[`scheduler_dlsite.tf`](../../terraform/scheduler_dlsite.tf) /
+[`scheduler_data_integrity.tf`](../../terraform/scheduler_data_integrity.tf)）。
 
 - `30 * * * *` → [`fetchYouTubeVideos`](../../apps/functions/src/endpoints/youtube/fetch-youtube-videos.ts) → `videos` / `youtubeMetadata`
 - `3 */3 * * *`（3 時間おき・0:03 から）→ Cloud Run ジョブ `fetch-dlsite-unified-data`（[`jobs/run-job.ts`](../../apps/functions/src/jobs/run-job.ts) → [`runUnifiedDataCollection`](../../apps/functions/src/jobs/dlsite/run-unified-data-collection.ts)）→ `works` / `circles` / `creators`（+ `creators/{id}/works`） / `works/{workId}/priceHistory` / `dlsiteMetadata`
