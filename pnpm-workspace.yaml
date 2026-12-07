@@ -27,9 +27,10 @@ overrides:
   brace-expansion: ">=5.0.12"
   # uuid: override を外すと transitive が 8.3.2（deprecated）に落ちる。11.x に統一して維持。
   uuid: ">=11.1.1"
-  # ws < 8.21.0: 小さな fragment/data chunk によるメモリ枯渇 DoS（GHSA-96hv-2xvq-fx4p）。8.21.0 で修正。
+  # ws < 8.23.0: 小さな fragment/data chunk によるメモリ枯渇 DoS（GHSA-96hv-2xvq-fx4p・8.21.0 で修正）と
+  # 自動 pong 応答が無制限に積まれるメモリ枯渇 DoS（GHSA-37g9-w4hg-h9qr）。8.23.0 で修正。
   # override を外すと 7.5.11 が混在するため維持。
-  ws: ">=8.21.0"
+  ws: ">=8.23.0"
   # postcss: override を外すと 8.4.31 が混在する。加えて <=8.5.22 は `from` 未指定時に攻撃者が仕込んだ
   # sourceMappingURL から任意の .map を読む（GHSA-fxqj-rqcc-2cmp、GHSA-6g55-p6wh-862q の修正漏れ）。8.5.23 で修正。
   postcss: ">=8.5.23"
