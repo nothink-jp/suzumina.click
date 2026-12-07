@@ -4,6 +4,13 @@
 
 **承認済み**（2026-07-24）— SPR-231 の設計案（2026-07-05）を全4段階（PR #850〜855）で実装完了。
 
+> **その後の変更（2026-12・SPR-358 / SPR-419）**: DLsite の取り込みと整合性チェックは Cloud Run Jobs へ移り、
+> CloudEvent ハンドラ（`fetchDLsiteUnifiedData` / `checkDataIntegrity`）は削除した。本体は `endpoints/` から
+> `jobs/dlsite/`・`jobs/data-integrity/` へ移した（入口は `jobs/main.ts` → `jobs/run-job.ts`）。
+> `endpoints/` に残るのは YouTube（Functions）だけ。下の本文は決定時点の記録で、書き換えていない。
+> 変わっていないもの: 「入口 → `run-*` のオーケストレータ → services」の構成、`run-*` の命名、
+> 新しいトップレベル層を足さない方針、`shared/run-metadata.ts`。
+
 ## コンテキスト
 
 `apps/functions`（GCFv2・Pub/Sub トリガー）の3つの定期実行 endpoint が、SPR-229/230 の実装を経て肥大化していた。

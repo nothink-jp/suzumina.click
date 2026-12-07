@@ -272,7 +272,7 @@ export async function collectAllWorkIds(
 
 /**
  * 本番の取り込み用の収集（作品 ID と、検索結果から読めた価格・割引率）
- * endpoints/dlsite の新規サイクル準備（prepareNewBatchProcessing）から呼ばれる
+ * jobs/dlsite の新規サイクル準備（prepareNewBatchProcessing）から呼ばれる
  */
 export async function collectWorkListingForProduction(): Promise<
 	Pick<WorkIdCollectionResult, "workIds" | "listings">

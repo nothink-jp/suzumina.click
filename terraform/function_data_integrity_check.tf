@@ -72,25 +72,3 @@ resource "google_project_iam_member" "data_integrity_check_log_writer" {
   role    = "roles/logging.logWriter"
   member  = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
 }
-
-# Eventarc サービスエージェントへの project 単位の権限（eventReceiver / run.invoker）は、ここでも定義していた。
-# 同じ付与（同じ role・同じ member）が iam.tf にもあり（eventarc_event_receiver / eventarc_run_invoker）、
-# YouTube の関数（fetchYouTubeVideos）がそれで動いている。**ここの 2 つを destroy すると、本番の付与そのものが
-# 外れて YouTube が止まる。** そのため、state から外すだけにする（本番の付与は iam.tf の管理で残る）。
-# plan には「will no longer be managed by Terraform, but will not be destroyed」と出る。
-# この 2 つの removed ブロックは、apply が済んだら次の PR で消してよい。
-removed {
-  from = google_project_iam_member.data_integrity_eventarc_receiver
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = google_project_iam_member.data_integrity_eventarc_run_invoker
-
-  lifecycle {
-    destroy = false
-  }
-}

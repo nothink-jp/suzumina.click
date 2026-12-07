@@ -18,7 +18,7 @@
 import {
 	type IntegrityCheckResult,
 	runIntegrityCheck,
-} from "../../endpoints/data-integrity/run-integrity-check";
+} from "../../jobs/data-integrity/run-integrity-check";
 import * as logger from "../../shared/logger";
 
 function printReport(result: IntegrityCheckResult): void {

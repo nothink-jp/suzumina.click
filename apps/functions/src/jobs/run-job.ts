@@ -9,13 +9,13 @@
  * - YouTube のモードは無い。YouTube は Functions に残す（SPR-358）。
  */
 
-import { runIntegrityCheckWithReport } from "../endpoints/data-integrity/check-data-integrity";
+import * as logger from "../shared/logger";
+import { logRuntimeMemoryLimits } from "../shared/memory-diagnostics";
+import { runIntegrityCheckWithReport } from "./data-integrity/check-data-integrity";
 import {
 	runUnifiedDataCollectionWithReport,
 	WEEKLY_FULL_SWEEP_MODE,
-} from "../endpoints/dlsite/fetch-dlsite-unified-data";
-import * as logger from "../shared/logger";
-import { logRuntimeMemoryLimits } from "../shared/memory-diagnostics";
+} from "./dlsite/fetch-dlsite-unified-data";
 
 /** ジョブの引数に渡すモード。ジョブの定義（Terraform）がこの値を渡す */
 const JOB_MODES = ["dlsite", "dlsite-full-sweep", "integrity"] as const;

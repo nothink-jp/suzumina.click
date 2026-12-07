@@ -162,7 +162,7 @@ export async function computeDueWorkIds(
 /**
  * バッチを途中で打ち切ったことをログに残す
  *
- * - レート制限: ここに来るのは、待つ時間が残っていないときだけ。続きは次の run が取るので INFO
+ * - レート制限: ここに来るのは、待てないとき（待つ回数の上限か、残り時間が足りない）だけ。続きは次の run が取るので INFO
  * - 締め切り: 平常の run（0:03 の回で約 36 分）では起きない。出ていれば API のタイムアウトが
  *   続いている（失敗率のアラートと合わせて見る）
  */
@@ -174,7 +174,7 @@ function logBatchInterruption(
 ): void {
 	const elapsedSeconds = Math.round((Date.now() - startTime) / 1000);
 	if (interruption.reason === "rate_limit") {
-		logger.info("DLsite レート制限: 待つ時間が残っていないため run を終了", {
+		logger.info("DLsite レート制限: 待てないため run を終了（回数の上限か残り時間）", {
 			batchNumber,
 			totalBatches,
 			retryAfterSeconds: interruption.retryAfterSeconds,
@@ -354,7 +354,7 @@ async function executeBatchLoop(
 
 		// 打ち切り（レート制限＝SPR-408 / 締め切り＝SPR-319）: このバッチは未完了。cursor を進めずに中断し、
 		// 次の run が同じバッチからやり直す（取れた分は保存済みで、再取得しても差分なしでスキップされる）。
-		// レート制限でここに来るのは、待つ時間が残っていないときだけ。
+		// レート制限でここに来るのは、待てないとき（回数の上限か残り時間）だけ。
 		if (result.interruption) {
 			logBatchInterruption(result.interruption, i + 1, batches.length, startTime);
 			stopReason = result.interruption.reason;

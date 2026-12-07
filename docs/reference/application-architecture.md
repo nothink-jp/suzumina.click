@@ -38,7 +38,8 @@
 - **年齢認証ゲート（R18 表示制御）**: 状態は [age-verification-context.tsx](../../apps/web/src/contexts/age-verification-context.tsx)
   （localStorage に保持・有効期限もここが正本）、UI は `components/consent/age-verification-overlay*.tsx`。
 
-## Cloud Functions
+## Cloud Functions / Cloud Run Jobs
 
-スケジュールと書き込み先は [database-schema.md](database-schema.md) の「データ収集スケジュール」が索引
+YouTube の取り込みは Cloud Functions（`apps/functions/src/endpoints/`）、DLsite の取り込みと整合性チェックは
+Cloud Run Jobs（`apps/functions/src/jobs/`）で動く。スケジュールと書き込み先は [database-schema.md](database-schema.md) の「データ収集スケジュール」が索引
 （cron の正本は Terraform の Cloud Scheduler）。`checkDataIntegrity` が非正規化を事後修復する点は CLAUDE.md §0 軸1・§2。
