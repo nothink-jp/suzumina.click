@@ -155,7 +155,7 @@ CI での plan / apply は `.github/workflows/terraform.yml`、Deploy と IaC �
 
 | 領域 | ファイル |
 |---|---|
-| 基盤・プロジェクト | `providers.tf` / `backend.tf` / `variables.tf` / `locals.tf`（Cloud Run の sizing 等）/ `project.tf` / `api_services.tf` |
+| 基盤・プロジェクト | `providers.tf` / `backend.tf` / `variables.tf` / `locals.tf`（Cloud Run の sizing 等）/ `api_services.tf` |
 | 権限・秘密 | `iam.tf`（CI 用 SA・WIF）/ `secrets.tf`（Secret Manager。値は TF 管理外） |
 | Web（Cloud Run） | `cloud_run.tf` / `artifact_registry.tf`（GC の例外は冒頭コメント） |
 | Functions | `function_common.tf` / `function_*.tf`（本体の spec は deploy-functions.yml が正本）/ `pubsub.tf` / `scheduler.tf` |

@@ -4,16 +4,13 @@
 # resource.type="cloud_run_job" + resource.labels.job_name="fetch-dlsite-unified-data"（3 時間おき）/
 # "fetch-dlsite-unified-data-full-sweep"（週次フルスイープ）で出る。
 #
-# ログベースメトリクスのフィルタは、旧 Functions（resource.type="cloud_run_revision" +
-# service_name="fetchdlsiteunifieddata"）のログも拾う（local.dlsite_log_source_filter）。
-# 関数は SPR-419 まで残してあり、スケジューラを Pub/Sub に戻せば関数へ戻せるため。
-# 一方、**アラートが見るのはジョブだけ**（monitoring の alert filter は resource.type を 1 つしか書けない）。
-# 関数へ戻すときは、この PR ごと revert する（アラートを関数向けに戻すため）。
+# ログベースメトリクスもアラートも、ジョブのログだけを見る。旧 Functions（fetchDLsiteUnifiedData）は SPR-419 で
+# 撤去し、フィルタからも外した（local.dlsite_log_source_filter）。
 #
 # メトリクスのフィルタは「書き換え」で、作り直していない（メトリクスとアラートを同時に作り直すと
-# apply が 404 で失敗する＝SPR-409）。
+# apply が 404 で失敗する＝SPR-409）。SPR-419 でも、変えたのはメトリクスのフィルタだけで、アラートは変えていない。
 locals {
-  dlsite_log_source_filter = "((resource.type=\"cloud_run_job\" AND resource.labels.job_name=~\"^fetch-dlsite-unified-data\") OR (resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"fetchdlsiteunifieddata\"))"
+  dlsite_log_source_filter = "(resource.type=\"cloud_run_job\" AND resource.labels.job_name=~\"^fetch-dlsite-unified-data\")"
 }
 
 # ログベースメトリクスを作成してアラートに使用
@@ -538,99 +535,6 @@ resource "google_monitoring_alert_policy" "dlsite_api_failure_rate_high" {
   ]
 }
 
-# ログベースメトリクス - レート制限による run 中断（SPR-408）
-# Individual Info API が 429 を返すと、クライアントはリトライせずにその run の残りを打ち切り、
-# オーケストレータが jsonPayload.alert="dlsite_rate_limited" 付きの WARN を出す
-# （endpoints/dlsite/run-unified-data-collection.ts）。打ち切った分は次の run が同じバッチから
-# やり直すので取りこぼしにはならないが、サイクルが複数 run に延びる＝鮮度が落ちる。
-# 打ち切り時は「API取得失敗が多数」「APIレスポンスなし」を出さないため、429 の検知はこの
-# メトリクスが正本（dlsite_api_failure_rate_high / dlsite_api_batch_all_failed では拾えない）。
-resource "google_logging_metric" "dlsite_rate_limited" {
-  name    = "dlsite_rate_limited"
-  project = var.gcp_project_id
-
-  filter = <<-EOT
-    ${local.dlsite_log_source_filter}
-    jsonPayload.alert="dlsite_rate_limited"
-  EOT
-
-  metric_descriptor {
-    metric_kind  = "DELTA"
-    value_type   = "INT64"
-    display_name = "DLsite Rate Limited"
-  }
-}
-
-# DLsite レート制限アラート（429 で run を中断）
-resource "google_monitoring_alert_policy" "dlsite_rate_limited" {
-  display_name = "DLsite Rate Limited Alert"
-  project      = var.gcp_project_id
-  combiner     = "OR"
-
-  conditions {
-    display_name = "レート制限（429）による run 中断を検出"
-
-    condition_threshold {
-      # **このアラートだけは Functions（cloud_run_revision）を見たままにしている。** ジョブは、レート制限を
-      # 受けても待って続けるので、alert="dlsite_rate_limited" を出さない（平常＝SPR-417）。つまり、取り込みが
-      # ジョブで動いているあいだ、このアラートは鳴らない。関数へ戻したときだけ意味を持つ。
-      # ジョブ向けには、「取得が進んでいない」アラート（dlsite_fetch_stalled・下）がある。
-      # このアラートとメトリクスは、旧 Functions を撤去するとき（SPR-419）に一緒に撤去する。
-      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dlsite_rate_limited.id}\" resource.type=\"cloud_run_revision\""
-
-      aggregations {
-        alignment_period   = "300s"
-        per_series_aligner = "ALIGN_RATE"
-      }
-
-      comparison      = "COMPARISON_GT"
-      threshold_value = 0
-      duration        = "0s"
-    }
-  }
-
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
-
-  documentation {
-    content   = <<-EOT
-    # DLsite Individual Info API レート制限（429）
-
-    Individual Info API が 429 を返したため、run の残りを打ち切りました。打ち切った分は
-    次の run が同じバッチからやり直します（取りこぼしにはならない）。手動介入は原則不要ですが、
-    毎 run 発火する場合はサイクルが完走できていないので要対応です。
-
-    ## 確認事項
-    1. どのバッチで止まったか・Retry-After の値:
-       ```bash
-       gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="fetchdlsiteunifieddata" AND jsonPayload.alert="dlsite_rate_limited"' --limit=20 --format=json
-       ```
-    2. 429 の応答ヘッダ（制限の窓の手掛かり。jsonPayload.rateLimitHeaders）:
-       ```bash
-       gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="fetchdlsiteunifieddata" AND jsonPayload.rateLimitHeaders:*' --limit=20 --format=json
-       ```
-    3. 毎 run 同じ位置で止まる場合はリクエストペースが閾値を超えている。
-       MAX_CONCURRENT_API_REQUESTS / API_REQUEST_DELAY（endpoints/dlsite/process-batch.ts）を下げる。
-       **同じ batchNumber で連続して発火している場合はサイクルが止まっている**。cursor はバッチ単位
-       （50件）でしか進まないため、1回の制限の窓で通る件数が 50 件未満だと同じバッチを毎 run
-       取り直して先へ進めない。その間は作品ID の再収集（新作の検知）も走らない。
-    4. 1件目から 429 になる場合は制限が掛かったままか、アクセス自体がブロックされている。
-       DLsite の稼働状況と、他の経路（AJAX の作品ID収集）が通っているかを確認する。
-
-    ## 背景（SPR-408）
-    2026-11-13 に、約10リクエスト/秒のペースで約100件を取得した時点から 429 になり始めた。
-    一度制限に入ると約5分続く。閾値は未確定。
-    EOT
-    mime_type = "text/markdown"
-  }
-
-  depends_on = [
-    google_monitoring_notification_channel.email,
-    google_logging_metric.dlsite_rate_limited
-  ]
-}
-
 # ログベースメトリクス - 取得の進捗（SPR-417）
 # 1 回の run の終わりに出る「DLsite run の集計」のうち、1 件以上取得できた run を数える
 # （endpoints/dlsite/run-unified-data-collection.ts の worksFetched＝API から取得できた件数）。
@@ -657,7 +561,7 @@ resource "google_logging_metric" "dlsite_fetch_progress" {
 }
 
 # DLsite の取得が進んでいないアラート（SPR-417）
-# 「DLsite Rate Limited」（ブロックのたびに鳴る）の置き換え。ジョブはブロックを待って続けるので、鳴らすのは
+# 以前の「DLsite Rate Limited」（ブロックのたびに鳴る。Functions 向け・SPR-419 で撤去）の置き換え。ジョブはブロックを待って続けるので、鳴らすのは
 # 「11 時間、1 件も取得できた run が無い」とき。
 resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
   display_name = "DLsite Fetch Stalled Alert"

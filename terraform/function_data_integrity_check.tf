@@ -1,5 +1,5 @@
 # ==============================================================================
-# 整合性チェック: スケジューラ・サービスアカウントと、旧 Functions（checkDataIntegrity）の土台
+# 整合性チェック: スケジューラとサービスアカウント
 # ==============================================================================
 # 週次で実行されるデータ整合性チェック（事後修復）:
 # - CircleのworkIds配列の整合性
@@ -7,33 +7,11 @@
 # - Work-Circle相互参照の整合性
 #
 # **整合性チェックは Cloud Run Jobs で動く**（SPR-416 / 設計は SPR-358。ジョブの定義は job_data_integrity.tf）。
-# このファイルにあるのは、ジョブを起動する Cloud Scheduler、実行 SA、旧 Functions のための Pub/Sub トピックと権限。
+# このファイルにあるのは、ジョブを起動する Cloud Scheduler と、実行 SA。
 #
-# 旧 Functions（checkDataIntegrity）は、まだデプロイされている（deploy-functions.yml）。トピックと Eventarc まわりの
-# 権限も残してある。**どこからも起動されない。** 戻すときの受け皿として SPR-419 まで残す。
-# 戻し方: スケジューラの http_target を pubsub_target（このトピック宛て）に戻し、monitoring_data_integrity.tf の
-# アラートを関数向けに戻す（付け替えた PR ごと revert するのが確実）。
-#
-# 関数の spec の正本は deploy-functions.yml（ADR-009 原則2）。
+# 旧 Functions（checkDataIntegrity）と、そのための Pub/Sub トピック（data-integrity-check-trigger）・権限は
+# SPR-419 で撤去した。Functions へ戻す経路は無い。
 # ==============================================================================
-
-locals {
-  data_integrity_check_function_name = "checkDataIntegrity"
-}
-
-# データ整合性チェック用のPub/Subトピック
-resource "google_pubsub_topic" "data_integrity_check_trigger" {
-  project = var.gcp_project_id
-  name    = "data-integrity-check-trigger"
-
-  labels = {
-    environment = var.environment
-    function    = "data-integrity-check"
-    managed-by  = "terraform"
-  }
-
-  depends_on = [google_project_service.pubsub]
-}
 
 # データ整合性チェック用のCloud Scheduler（週次実行）→ ジョブ check-data-integrity
 # 日曜 5:00 JST。DLsite の取り込み（3 時間おき＝function_dlsite_individual_info_api.tf）とは同時に走らせない
@@ -73,7 +51,7 @@ resource "google_cloud_scheduler_job" "data_integrity_check_weekly" {
   ]
 }
 
-# 整合性チェックの実行用サービスアカウント（ジョブと旧 Functions の両方が使う。スケジューラがジョブを起動するときの主体でもある）
+# 整合性チェックの実行用サービスアカウント（ジョブが使う。スケジューラがジョブを起動するときの主体でもある）
 resource "google_service_account" "data_integrity_check_sa" {
   project      = var.gcp_project_id
   account_id   = "data-integrity-check-sa"
@@ -95,61 +73,24 @@ resource "google_project_iam_member" "data_integrity_check_log_writer" {
   member  = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
 }
 
-# ---- ここから下の Pub/Sub・Eventarc まわりは旧 Functions 用（戻すときのために残す＝SPR-419 まで） ----
+# Eventarc サービスエージェントへの project 単位の権限（eventReceiver / run.invoker）は、ここでも定義していた。
+# 同じ付与（同じ role・同じ member）が iam.tf にもあり（eventarc_event_receiver / eventarc_run_invoker）、
+# YouTube の関数（fetchYouTubeVideos）がそれで動いている。**ここの 2 つを destroy すると、本番の付与そのものが
+# 外れて YouTube が止まる。** そのため、state から外すだけにする（本番の付与は iam.tf の管理で残る）。
+# plan には「will no longer be managed by Terraform, but will not be destroyed」と出る。
+# この 2 つの removed ブロックは、apply が済んだら次の PR で消してよい。
+removed {
+  from = google_project_iam_member.data_integrity_eventarc_receiver
 
-# Cloud Scheduler から Pub/Sub への発行権限
-resource "google_pubsub_topic_iam_member" "scheduler_data_integrity_pubsub_publisher" {
-  project = var.gcp_project_id
-  topic   = google_pubsub_topic.data_integrity_check_trigger.name
-  role    = "roles/pubsub.publisher"
-  member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
-}
-
-# Pub/Sub サービスエージェントに Token Creator 権限を付与
-# これにより、Pub/SubがOIDCトークンを作成してCloud Functionsを認証付きで呼び出せるようになる
-resource "google_service_account_iam_member" "data_integrity_pubsub_token_creator" {
-  service_account_id = google_service_account.data_integrity_check_sa.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
-}
-
-# Cloud Run Invoker権限を付与（Cloud Functions Gen2で必要）
-resource "google_project_iam_member" "data_integrity_check_run_invoker" {
-  project = var.gcp_project_id
-  role    = "roles/run.invoker"
-  member  = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
-}
-
-# Eventarc サービスエージェントに必要な権限を付与
-resource "google_project_iam_member" "data_integrity_eventarc_receiver" {
-  project = var.gcp_project_id
-  role    = "roles/eventarc.eventReceiver"
-  member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-eventarc.iam.gserviceaccount.com"
-}
-
-# Eventarc から Cloud Run への Invoker 権限
-resource "google_project_iam_member" "data_integrity_eventarc_run_invoker" {
-  project = var.gcp_project_id
-  role    = "roles/run.invoker"
-  member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-eventarc.iam.gserviceaccount.com"
-}
-
-# データ整合性チェック関数の出力情報
-# 関数はGitHub Actionsでデプロイされるため、関数名のみ出力
-output "data_integrity_check_function_info" {
-  value = {
-    name = local.data_integrity_check_function_name
-    # 関数はGitHub Actionsでデプロイされるため、IDとURLは動的に決定されます
-    note = "Function will be deployed via GitHub Actions"
+  lifecycle {
+    destroy = false
   }
-  description = "データ整合性チェック関数の情報"
 }
 
-# データ整合性チェックトピック情報
-output "data_integrity_check_topic_info" {
-  value = {
-    name = google_pubsub_topic.data_integrity_check_trigger.name
-    id   = google_pubsub_topic.data_integrity_check_trigger.id
+removed {
+  from = google_project_iam_member.data_integrity_eventarc_run_invoker
+
+  lifecycle {
+    destroy = false
   }
-  description = "データ整合性チェック用Pub/Subトピックの情報"
 }

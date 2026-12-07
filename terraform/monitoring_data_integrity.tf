@@ -6,7 +6,7 @@
 #
 # 整合性チェックは Cloud Run Jobs で動く（SPR-416。ジョブの定義は job_data_integrity.tf）。ログは
 # resource.type="cloud_run_job" + resource.labels.job_name="check-data-integrity" で出る。
-# アラートが見るのはジョブだけ。旧 Functions へ戻すときは、付け替えた PR ごと revert する。
+# 旧 Functions（checkDataIntegrity）は SPR-419 で撤去した。
 #
 # 「run が観測されない」型（youtube_run_absent）は使わない: 週 1 回の run に対し、metric absence の
 # duration は最大 1 日程度で、週次の欠落を表現できないため。代わりにエラーログと実行の失敗の 2 系統で見る。
@@ -17,16 +17,16 @@
 # エントリポイント（endpoints/data-integrity/check-data-integrity.ts）は失敗時に
 # 「データ整合性チェックエラー」を ERROR で出してから rethrow する。
 #
-# フィルタは、ジョブと旧 Functions の両方のログを拾う（関数は SPR-419 まで残してあるため）。
-# ジョブでは、同じ失敗で ERROR は 1 件だけ出る（jobs/run-job.ts の runIntegrityCheckForJob が重ねない）。
+# 同じ失敗で ERROR は 1 件だけ出る（jobs/run-job.ts の runIntegrityCheckForJob が重ねない）。
 # メトリクスのフィルタと、それを見るアラートの resource.type は、別の apply で変える（同じ apply だと 400 で
-# 失敗する＝SPR-409）。このメトリクスは #1162 の apply で先に書き換えてある。
+# 失敗する＝SPR-409）。SPR-419 では、フィルタから旧 Functions の側を外しただけで、アラートは変えていない。
 resource "google_logging_metric" "data_integrity_error_count" {
   name    = "data_integrity_function_errors"
   project = var.gcp_project_id
 
   filter = <<-EOT
-    ((resource.type="cloud_run_job" AND resource.labels.job_name="check-data-integrity") OR (resource.type="cloud_run_revision" AND resource.labels.service_name="checkdataintegrity"))
+    resource.type="cloud_run_job"
+    resource.labels.job_name="check-data-integrity"
     severity >= "ERROR"
   EOT
 

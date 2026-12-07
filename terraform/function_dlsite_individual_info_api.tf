@@ -1,42 +1,20 @@
 # ==============================================================================
-# DLsite の取り込み: スケジューラと、旧 Functions（fetchDLsiteUnifiedData）の土台
+# DLsite の取り込み: スケジューラ
 # ==============================================================================
 # **取り込みは Cloud Run Jobs で動く**（SPR-417 / 設計は SPR-358。ジョブの定義は job_dlsite.tf）。
-# このファイルにあるのは、ジョブを起動する Cloud Scheduler 2 本と、旧 Functions のための Pub/Sub トピック。
+# このファイルにあるのは、ジョブを起動する Cloud Scheduler 2 本と、その起動の権限。
 #
-# 旧 Functions（fetchDLsiteUnifiedData）は、まだデプロイされている（deploy-functions.yml）。トピックと
-# publisher の権限も残してある。**どこからも起動されない。** 戻すときの受け皿として SPR-419 まで残す。
-# 戻し方: スケジューラ 2 本の http_target を、pubsub_target（このトピック宛て）に戻す。あわせて
-# monitoring_dlsite.tf のアラートを関数向けに戻す（付け替えた PR ごと revert するのが確実）。
-#
-# 関数の spec の正本（deploy-functions.yml の gcloud functions deploy・ADR-009）:
-#   runtime=nodejs<package.json の devEngines.runtime の major> / memory=512Mi / timeout=540s / max-instances=1
-#   entry-point=fetchDLsiteUnifiedData / trigger-topic=dlsite-individual-api-trigger
+# 旧 Functions（fetchDLsiteUnifiedData）と、そのための Pub/Sub トピック（dlsite-individual-api-trigger）・
+# publisher の権限は SPR-419 で撤去した。Functions へ戻す経路は無い。
+# ファイル名に function が残っているのは、改名の差分を増やさないため（中身はスケジューラ）。
 # ==============================================================================
 
 locals {
-  dlsite_individual_api_function_name = "fetchDLsiteUnifiedData"
-
   # スケジューラがジョブを起動するときに呼ぶ、Cloud Run Admin API の実行エンドポイント
   dlsite_job_run_uris = {
     for key, job in google_cloud_run_v2_job.dlsite :
     key => "https://run.googleapis.com/v2/projects/${var.gcp_project_id}/locations/${job.location}/jobs/${job.name}:run"
   }
-}
-
-# Individual Info API専用のPub/Subトピック
-resource "google_pubsub_topic" "dlsite_individual_api_trigger" {
-  project = var.gcp_project_id
-  name    = "dlsite-individual-api-trigger"
-
-  labels = {
-    environment = var.environment
-    function    = "dlsite-individual-api"
-    api-only    = "true"
-    managed-by  = "terraform"
-  }
-
-  depends_on = [google_project_service.pubsub]
 }
 
 # 通常の取り込みの Cloud Scheduler（3 時間おき＝0・3・6・9・12・15・18・21 時の 3 分・1 日 8 回）→ ジョブ fetch-dlsite-unified-data
@@ -131,9 +109,7 @@ resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_weekly_full_s
 
 # スケジューラがジョブを起動するための権限（run.jobs.run）。ジョブ単位で付ける。
 # スケジューラは、ジョブの実行 SA（fetch-dlsite-individual-api-sa）の OAuth トークンで実行 API を呼ぶ。
-# 専用の SA を足さなかったのは、この SA が Eventarc 用に project 単位の run.invoker を既に持っていて
-# （iam.tf の fetch_dlsite_individual_api_run_invoker）、新しい主体を増やしても権限の範囲が狭まらないため。
-# project 単位のほうは、旧 Functions を撤去するとき（SPR-419）に外す。そのあとも、このジョブ単位の付与で動く。
+# この SA が持つ run.invoker は、このジョブ単位の付与だけ（project 単位の付与は、旧 Functions の撤去＝SPR-419 で外した）。
 # トークンの発行は、Cloud Scheduler のサービスエージェントのロール（iam.serviceAccounts.getAccessToken を含む）が担う。
 resource "google_cloud_run_v2_job_iam_member" "dlsite_scheduler_invoker" {
   for_each = google_cloud_run_v2_job.dlsite
@@ -144,136 +120,3 @@ resource "google_cloud_run_v2_job_iam_member" "dlsite_scheduler_invoker" {
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
 }
-
-# 旧 Functions 用: Cloud Scheduler が Pub/Sub トピックへ publish するための権限（戻すときのために残す＝SPR-419 まで）
-resource "google_pubsub_topic_iam_member" "scheduler_individual_api_pubsub_publisher" {
-  project = var.gcp_project_id
-  topic   = google_pubsub_topic.dlsite_individual_api_trigger.name
-  role    = "roles/pubsub.publisher"
-  member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
-}
-
-# Individual Info API関数のログベースメトリクス（手動デプロイのためコメントアウト）
-# resource "google_logging_metric" "individual_api_errors" {
-#   # Individual Info APIメトリクスを有効化
-#   name   = "dlsite_individual_api_errors"
-#   filter = <<EOF
-# resource.type="cloud_function"
-# resource.labels.function_name="${local.dlsite_individual_api_function_name}"
-# severity>=ERROR
-# EOF
-#
-#   metric_descriptor {
-#     metric_kind = "CUMULATIVE"
-#     value_type  = "INT64"
-#     display_name = "DLsite Individual Info API エラー数"
-#   }
-#
-#   # 手動デプロイされたfetchDLsiteUnifiedData関数への依存関係をコメントアウト
-#   # depends_on = [
-#   #   google_cloudfunctions2_function.fetch_dlsite_works_individual_api
-#   # ]
-# }
-
-# Individual Info API成功率監視用メトリクス（手動デプロイのためコメントアウト）
-# resource "google_logging_metric" "individual_api_success" {
-#   # Individual Info API成功メトリクスを有効化
-#   name   = "dlsite_individual_api_success"
-#   filter = <<EOF
-# resource.type="cloud_function"
-# resource.labels.function_name="${local.dlsite_individual_api_function_name}"
-# jsonPayload.message="Individual Info API処理完了"
-# EOF
-#
-#   metric_descriptor {
-#     metric_kind = "CUMULATIVE"
-#     value_type  = "INT64"
-#     display_name = "DLsite Individual Info API 成功数"
-#   }
-#
-#   # 手動デプロイされたfetchDLsiteUnifiedData関数への依存関係をコメントアウト
-#   # depends_on = [
-#   #   google_cloudfunctions2_function.fetch_dlsite_works_individual_api
-#   # ]
-# }
-
-# Individual Info API品質監視用メトリクス（手動デプロイのためコメントアウト）
-# resource "google_logging_metric" "individual_api_quality" {
-#   # Individual Info API品質メトリクスを有効化
-#   name   = "dlsite_individual_api_quality"
-#   filter = <<EOF
-# resource.type="cloud_function"
-# resource.labels.function_name="${local.dlsite_individual_api_function_name}"
-# jsonPayload.message="データ品質検証"
-# EOF
-#
-#   metric_descriptor {
-#     metric_kind = "GAUGE"
-#     value_type  = "DOUBLE"
-#     display_name = "DLsite Individual Info API データ品質スコア"
-#   }
-#
-#   value_extractor = "EXTRACT(jsonPayload.quality_score)"
-#
-#   # 手動デプロイされたfetchDLsiteUnifiedData関数への依存関係をコメントアウト
-#   # depends_on = [
-#   #   google_cloudfunctions2_function.fetch_dlsite_works_individual_api
-#   # ]
-# }
-
-# Individual Info API関数の出力情報（手動デプロイのためコメントアウト）
-# output "fetch_dlsite_individual_api_function_info" {
-#   value = {
-#     name = google_cloudfunctions2_function.fetch_dlsite_works_individual_api.name
-#     id = google_cloudfunctions2_function.fetch_dlsite_works_individual_api.id
-#     url = google_cloudfunctions2_function.fetch_dlsite_works_individual_api.url
-#   }
-#   description = "Individual Info API専用DLsite作品取得関数の情報"
-# }
-
-# Individual Info API専用トピック情報
-output "dlsite_individual_api_topic_info" {
-  value = {
-    name = google_pubsub_topic.dlsite_individual_api_trigger.name
-    id   = google_pubsub_topic.dlsite_individual_api_trigger.id
-  }
-  description = "Individual Info API専用Pub/Subトピックの情報"
-}
-
-# Individual Info API移行完了のアラート（手動デプロイのためコメントアウト）
-# resource "google_monitoring_alert_policy" "individual_api_migration_complete" {
-#   # Individual Info APIアラートを有効化
-#   display_name = "DLsite Individual Info API移行完了アラート"
-#   combiner     = "OR"
-#   
-#   conditions {
-#     display_name = "Individual Info API移行完了検出"
-#     
-#     condition_threshold {
-#       filter          = "resource.type=\"cloud_function\" resource.labels.function_name=\"${local.dlsite_individual_api_function_name}\" metric.type=\"logging.googleapis.com/user/dlsite_individual_api_success\""
-#       duration        = "60s"
-#       comparison      = "COMPARISON_GT"
-#       threshold_value = 0
-#       
-#       aggregations {
-#         alignment_period   = "300s"
-#         per_series_aligner = "ALIGN_RATE"
-#       }
-#     }
-#   }
-#
-#   notification_channels = [
-#     google_monitoring_notification_channel.email.id
-#   ]
-#
-#   alert_strategy {
-#     notification_rate_limit {
-#       period = "300s"
-#     }
-#   }
-#
-#   depends_on = [
-#     google_logging_metric.individual_api_success,
-#     google_monitoring_notification_channel.email,
-#   ]
-# }
