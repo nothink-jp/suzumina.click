@@ -732,7 +732,7 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
 
     ## 費用の注意と、止め方
     ブロックが続くと、ジョブは待ち時間のぶんだけ長く走る（最長 55 分 × 8 回/日。終日続くと 月 約 $10）。
-    「待つかどうか」を実行時に切り替える設定は無い。長引くときに取れる手段は、次の 3 つ:
+    「待つかどうか」を実行時に切り替える設定は無い。長引くときに取れる手段は、次の 2 つ:
 
     1. スケジューラを一時停止する（定期の取り込みを止める。いちばん速い）:
        gcloud scheduler jobs pause fetch-dlsite-individual-api-hourly --location=asia-northeast1
@@ -740,10 +740,11 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
        （意図して止めたなら対応不要）。
        週次フルスイープ（土曜 4:15）は別のスケジューラなので、これだけでは止まらない。土曜をまたいで
        完全に止めるなら、fetch-dlsite-individual-api-weekly-full-sweep も pause する。
-    2. 待たずに打ち切る動きに変える（取り込みは続ける）: apps/functions/src/endpoints/dlsite/process-batch.ts の
-       JOB_RUN_BUDGET.waitOnRateLimit を false にしてデプロイする。コードの変更なので、PR が要る。
-    3. 旧 Functions へ戻す: スケジューラの付け替えの PR（#1158）を revert して apply する
-       （terraform/function_dlsite_individual_info_api.tf の冒頭を参照）。
+    2. 待たずに打ち切る動きに変える（取り込みは続ける）:
+       apps/functions/src/endpoints/dlsite/run-unified-data-collection.ts の
+       MAX_RATE_LIMIT_WAITS_PER_RUN を 0 にしてデプロイする。コードの変更なので、PR が要る。
+
+    旧 Functions へ戻す手段は無い（関数は SPR-419 で撤去した）。
     EOT
     mime_type = "text/markdown"
   }
