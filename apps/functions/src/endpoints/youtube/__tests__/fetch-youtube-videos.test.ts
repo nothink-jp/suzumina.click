@@ -2,7 +2,7 @@
  * YouTube 動画取得エンドポイントのテスト（SPR-230: uploads playlist incremental discovery・週次フルスイープ 中心）
  *
  * サービス層（youtube-api.ts / youtube-firestore.ts）はモックし、
- * dlsite/fetch-dlsite-unified-data.test.tsと同様のパターンでエンドポイントの分岐を検証する。
+ * jobs/dlsite/__tests__/run-unified-data-collection-with-report.test.ts と同様のパターンでエンドポイントの分岐を検証する。
  */
 
 import type { youtube_v3 } from "@googleapis/youtube";

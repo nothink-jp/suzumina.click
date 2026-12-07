@@ -14,7 +14,7 @@
 # 不整合の検出・修復そのもの（integrity-checks.ts の WARN）は正常動作なので対象外。
 
 # ログベースメトリクス - 整合性チェックの失敗
-# エントリポイント（jobs/data-integrity/check-data-integrity.ts）は失敗時に
+# エントリポイント（jobs/data-integrity/run-integrity-check-with-report.ts）は失敗時に
 # 「データ整合性チェックエラー」を ERROR で出してから rethrow する。
 #
 # 同じ失敗で ERROR は 1 件だけ出る（jobs/run-job.ts の runIntegrityCheckForJob が重ねない）。

@@ -12,11 +12,12 @@
  * サニタイズは `sanitizeUpdate` として呼び出し側から注入し、各 endpoint の現行挙動を温存する。
  *
  * あわせて、Pub/Sub の重複配信・再送で run を走らせ直さないための判定（`claimRunEventFailOpen`・
- * SPR-368 / SPR-369）も持つ。dlsite / youtube / 整合性 cron の 3 関数が共有する。
+ * SPR-368 / SPR-369）も持つ。使うのは youtube だけ（dlsite と整合性チェックは Cloud Run Jobs へ移り、
+ * Pub/Sub を経由しなくなった＝SPR-419）。
  *
  * 「実行中」の印（`acquireRunLock` / `releaseRunLock`・SPR-417）もここに置く。使うのは dlsite だけ。
  * 重複配信の判定とは守るものが違う: あちらは「同じメッセージの再配信」、こちらは「別々に起動された
- * 実行の重なり」（手動実行・Functions と Cloud Run Jobs の同時実行）。
+ * 実行の重なり」（手動実行・二重起動）。
  */
 
 import firestore, { FieldValue, Timestamp } from "../infrastructure/database/firestore";

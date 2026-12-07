@@ -4,11 +4,11 @@
  * SPR-224 の「dlsite 1実行 = 6k〜60k QUERY」の内訳を、挙動を変えず可視化する。Stage 0 では
  * creator-sync（`updateCreatorWorkMapping` / `recomputeCreatorStats`）のみ計測していたが、
  * Stage 1 で creator recompute storm を解消した後、run 窓の QUERY が依然 17k 規模だったため
- * **dlsite 関数の自前 QUERY を網羅計測**する必要が出た（集計 Monitoring は DB 単位で web と
+ * **DLsite の取り込みの自前 QUERY を網羅計測**する必要が出た（集計 Monitoring は DB 単位で web と
  * 分離できないため、in-process 計測が唯一の確定手段）。本モジュールはその run-scoped 集計。
  *
- * 正本: dlsite 関数はスケジュール起動（1h毎・単発・`max-instances=1`。run は長くて約8分）で並行実行が実質ゼロのため、
- * run 単位の集計は module レベルのカウンタで足りる。run 開始で {@link resetDlsiteReadMetrics}、
+ * 正本: DLsite の取り込みは 1 プロセスに 1 run（Cloud Run Jobs の 1 タスク。根拠は creator-recompute-queue.ts の
+ * 冒頭）なので、run 単位の集計は module レベルのカウンタで足りる。run 開始で {@link resetDlsiteReadMetrics}、
  * run 末尾で {@link getDlsiteReadMetrics} の snapshot を 1 行構造化ログに出す前提。
  *
  * 注意: `recomputeCreatorStats` は data-integrity-check / backfill からも呼ばれるが、それらは
