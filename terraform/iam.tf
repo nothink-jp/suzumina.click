@@ -564,36 +564,6 @@ resource "google_project_iam_member" "fetch_youtube_videos_run_invoker" {
 }
 
 # ------------------------------------------------------------------------------
-# DLsite Individual Info API関数用のサービスアカウントとIAM権限設定
-# ------------------------------------------------------------------------------
-
-# Individual Info API専用関数用のサービスアカウント
-resource "google_service_account" "fetch_dlsite_individual_api_sa" {
-  project      = var.gcp_project_id
-  account_id   = "fetch-dlsite-individual-api-sa"
-  display_name = "DLsite Individual Info API専用関数用サービスアカウント"
-}
-
-# サービスアカウントにFirestoreユーザーロールを付与
-resource "google_project_iam_member" "fetch_dlsite_individual_api_firestore_user" {
-  project = var.gcp_project_id
-  role    = "roles/datastore.user"
-  member  = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
-
-  depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
-}
-
-# サービスアカウントにログライターロールを付与
-resource "google_project_iam_member" "fetch_dlsite_individual_api_log_writer" {
-  project = var.gcp_project_id
-  role    = "roles/logging.logWriter"
-  member  = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
-
-  depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
-}
-
-
-# ------------------------------------------------------------------------------
 # サービス間の相互作用のためのIAMバインディング（スケジューラー -> Pub/Sub -> 関数）
 # ------------------------------------------------------------------------------
 

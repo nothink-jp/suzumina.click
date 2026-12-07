@@ -132,3 +132,28 @@ resource "google_cloud_run_v2_job_iam_member" "dlsite_deployer_developer" {
   role     = "roles/run.developer"
   member   = "serviceAccount:${google_service_account.cloud_functions_deployer_sa.email}"
 }
+
+# DLsite の取り込みの実行用サービスアカウント（ジョブが使う。スケジューラがジョブを起動するときの主体でもある）
+resource "google_service_account" "fetch_dlsite_individual_api_sa" {
+  project      = var.gcp_project_id
+  account_id   = "fetch-dlsite-individual-api-sa"
+  display_name = "DLsite の取り込みジョブ用サービスアカウント"
+}
+
+# サービスアカウントにFirestoreユーザーロールを付与
+resource "google_project_iam_member" "fetch_dlsite_individual_api_firestore_user" {
+  project = var.gcp_project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
+
+  depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
+}
+
+# サービスアカウントにログライターロールを付与
+resource "google_project_iam_member" "fetch_dlsite_individual_api_log_writer" {
+  project = var.gcp_project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
+
+  depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
+}

@@ -78,7 +78,7 @@ const dummyClient = {} as youtube_v3.Youtube;
 // 本番GCFv2（Eventarc経由）と同じMessagePublishedData envelope（message一段ネスト）で
 // 組み立てる。平坦形（event.data.data直下）でモックするとテストだけ通って本番で
 // mode検出が縮退する（SPR-229/230の週次フルスイープ未発火の回帰）。
-// 既定ペイロードは毎時ジョブと同じ `{}`（terraform/scheduler.tf の base64encode("{}")）。
+// 既定ペイロードは毎時ジョブと同じ `{}`（terraform/scheduler_youtube.tf の base64encode("{}")）。
 // id は Pub/Sub の messageId（重複配信では同じ id が再び届く・SPR-369）。
 function pubsubEvent(payload: Record<string, unknown> = {}, id = "message-1") {
 	return {
