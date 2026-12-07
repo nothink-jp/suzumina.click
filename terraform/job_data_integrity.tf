@@ -5,7 +5,7 @@
 # 過去 5 回の所要時間は 374〜462 秒で、関数の timeout（540 秒）まで 78 秒しか無かった。works / circles /
 # creators を全件読んで事後修復する処理で、データが増えるほど延びる。長く走れる Jobs に移す。
 #
-# 起動するのは Cloud Scheduler（function_data_integrity_check.tf。日曜 5:00 JST）。監視は monitoring_data_integrity.tf。
+# 起動するのは Cloud Scheduler（scheduler_data_integrity.tf。日曜 5:00 JST）。監視は monitoring_data_integrity.tf。
 #
 # 設定の正本は、DLsite のジョブ（job_dlsite.tf）と同じ（ADR-009 の Jobs 側）:
 # - ジョブの設定（メモリ・timeout・引数・環境変数・サービスアカウント）は **この Terraform が正本**。
@@ -107,4 +107,26 @@ resource "google_cloud_run_v2_job_iam_member" "data_integrity_scheduler_invoker"
   name     = google_cloud_run_v2_job.data_integrity.name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
+}
+
+# 整合性チェックの実行用サービスアカウント（ジョブが使う。スケジューラがジョブを起動するときの主体でもある）
+resource "google_service_account" "data_integrity_check_sa" {
+  project      = var.gcp_project_id
+  account_id   = "data-integrity-check-sa"
+  display_name = "Data Integrity Check Function Service Account"
+  description  = "データ整合性チェック関数用のサービスアカウント"
+}
+
+# Firestoreへのアクセス権限
+resource "google_project_iam_member" "data_integrity_check_firestore_user" {
+  project = var.gcp_project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
+}
+
+# ログ書き込み権限
+resource "google_project_iam_member" "data_integrity_check_log_writer" {
+  project = var.gcp_project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
 }

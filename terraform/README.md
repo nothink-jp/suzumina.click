@@ -159,7 +159,7 @@ CI での plan / apply は `.github/workflows/terraform.yml`、Deploy と IaC �
 | 権限・秘密 | `iam.tf`（CI 用 SA・WIF）/ `secrets.tf`（Secret Manager。値は TF 管理外） |
 | Web（Cloud Run） | `cloud_run.tf` / `artifact_registry.tf`（GC の例外は冒頭コメント） |
 | Functions（YouTube） | `function_youtube_videos.tf`（本体の spec は deploy-functions.yml が正本）/ `pubsub.tf` / `scheduler.tf` |
-| Cloud Run Jobs（DLsite・整合性チェック） | `job_*.tf`（ジョブの設定の正本）/ `function_dlsite_individual_info_api.tf`・`function_data_integrity_check.tf`（名前は function だが、中身はジョブを起動するスケジューラと実行 SA） |
+| Cloud Run Jobs（DLsite・整合性チェック） | `job_*.tf`（ジョブの設定の正本）/ `scheduler_dlsite.tf`・`scheduler_data_integrity.tf`（ジョブを起動するスケジューラ） |
 | Firestore | `firestore_database.tf` / `firestore_indexes*.tf`（複合 index の正本。セキュリティルールは Admin SDK のみのため管理しない） |
 | ストレージ | `gcs.tf`（tfstate）/ `storage.tf`（Functions デプロイ用） |
 | CDN・DNS | `cloudflare.tf` / `cloudflare_dns.tf` |
