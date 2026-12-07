@@ -68,7 +68,7 @@
 
 ## データ収集スケジュール（cron → Function / ジョブ → 書き込み先）
 
-cron の正本は Terraform の Cloud Scheduler（[`scheduler.tf`](../../terraform/scheduler.tf) /
+cron の正本は Terraform の Cloud Scheduler（[`scheduler_youtube.tf`](../../terraform/scheduler_youtube.tf) /
 [`scheduler_dlsite.tf`](../../terraform/scheduler_dlsite.tf) /
 [`scheduler_data_integrity.tf`](../../terraform/scheduler_data_integrity.tf)）。
 

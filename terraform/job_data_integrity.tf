@@ -98,23 +98,12 @@ resource "google_cloud_run_v2_job_iam_member" "data_integrity_deployer_developer
   member   = "serviceAccount:${google_service_account.cloud_functions_deployer_sa.email}"
 }
 
-# スケジューラがジョブを起動するための権限（run.jobs.run）。ジョブ単位で付ける。
-# 呼ぶ主体はジョブの実行 SA。この SA が持つ run.invoker は、このジョブ単位の付与だけ
-# （project 単位の付与は、旧 Functions の撤去＝SPR-419 で外した）。
-resource "google_cloud_run_v2_job_iam_member" "data_integrity_scheduler_invoker" {
-  project  = var.gcp_project_id
-  location = google_cloud_run_v2_job.data_integrity.location
-  name     = google_cloud_run_v2_job.data_integrity.name
-  role     = "roles/run.invoker"
-  member   = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
-}
-
 # 整合性チェックの実行用サービスアカウント（ジョブが使う。スケジューラがジョブを起動するときの主体でもある）
 resource "google_service_account" "data_integrity_check_sa" {
   project      = var.gcp_project_id
   account_id   = "data-integrity-check-sa"
-  display_name = "Data Integrity Check Function Service Account"
-  description  = "データ整合性チェック関数用のサービスアカウント"
+  display_name = "整合性チェックのジョブ用サービスアカウント"
+  description  = "整合性チェック（ジョブ check-data-integrity）の実行用サービスアカウント"
 }
 
 # Firestoreへのアクセス権限

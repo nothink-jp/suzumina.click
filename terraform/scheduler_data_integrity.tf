@@ -7,7 +7,7 @@
 # - Work-Circle相互参照の整合性
 #
 # **整合性チェックは Cloud Run Jobs で動く**（SPR-416 / 設計は SPR-358。ジョブの定義は job_data_integrity.tf）。
-# このファイルにあるのは、ジョブを起動する Cloud Scheduler。実行 SA と起動の権限は job_data_integrity.tf にある。
+# このファイルにあるのは、ジョブを起動する Cloud Scheduler と、その起動の権限。実行 SA は job_data_integrity.tf にある。
 #
 # 旧 Functions（checkDataIntegrity）と、そのための Pub/Sub トピック（data-integrity-check-trigger）・権限は
 # SPR-419 で撤去した。Functions へ戻す経路は無い。
@@ -49,4 +49,15 @@ resource "google_cloud_scheduler_job" "data_integrity_check_weekly" {
     google_project_service.cloudscheduler,
     google_cloud_run_v2_job_iam_member.data_integrity_scheduler_invoker,
   ]
+}
+
+# スケジューラがジョブを起動するための権限（run.jobs.run）。ジョブ単位で付ける。
+# 呼ぶ主体はジョブの実行 SA。この SA が持つ run.invoker は、このジョブ単位の付与だけ
+# （project 単位の付与は、旧 Functions の撤去＝SPR-419 で外した）。
+resource "google_cloud_run_v2_job_iam_member" "data_integrity_scheduler_invoker" {
+  project  = var.gcp_project_id
+  location = google_cloud_run_v2_job.data_integrity.location
+  name     = google_cloud_run_v2_job.data_integrity.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.data_integrity_check_sa.email}"
 }
