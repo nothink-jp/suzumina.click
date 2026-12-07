@@ -17,7 +17,7 @@
 locals {
   # 同じイメージを、引数（apps/functions/src/jobs/run-job.ts の JobMode）違いで使う
   dlsite_jobs = {
-    hourly = {
+    regular = {
       name = "fetch-dlsite-unified-data"
       mode = "dlsite"
     }
@@ -156,4 +156,21 @@ resource "google_project_iam_member" "fetch_dlsite_individual_api_log_writer" {
   member  = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
 
   depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
+}
+
+# for_each のキーを hourly → regular に変えた（3 時間おきになって名前が合わなくなったため）。
+# ジョブそのものは同じなので、作り直さずに state のアドレスだけ移す。apply が済んだら消してよい。
+moved {
+  from = google_cloud_run_v2_job.dlsite["hourly"]
+  to   = google_cloud_run_v2_job.dlsite["regular"]
+}
+
+moved {
+  from = google_cloud_run_v2_job_iam_member.dlsite_deployer_developer["hourly"]
+  to   = google_cloud_run_v2_job_iam_member.dlsite_deployer_developer["regular"]
+}
+
+moved {
+  from = google_cloud_run_v2_job_iam_member.dlsite_scheduler_invoker["hourly"]
+  to   = google_cloud_run_v2_job_iam_member.dlsite_scheduler_invoker["regular"]
 }

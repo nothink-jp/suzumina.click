@@ -40,14 +40,14 @@ resource "google_logging_metric" "dlsite_error_count" {
   }
 }
 
-# DLsite関数エラーアラート（ログベースメトリクス使用）
+# DLsite の取り込みジョブのエラーアラート（ログベースメトリクス使用）
 resource "google_monitoring_alert_policy" "dlsite_function_error" {
-  display_name = "DLsite Function Error Alert"
+  display_name = "DLsite Job Error Alert"
   project      = var.gcp_project_id
   combiner     = "OR"
 
   conditions {
-    display_name = "DLsite関数でエラーログ検出"
+    display_name = "DLsite の取り込みジョブでエラーログ検出"
 
     condition_threshold {
       filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dlsite_error_count.id}\" resource.type=\"cloud_run_job\""
@@ -172,7 +172,7 @@ resource "google_monitoring_alert_policy" "dlsite_no_data_fetched" {
     content   = <<-EOT
     # DLsite作品ID収集の系統的失敗（run 中断 or 0件）
 
-    DLsite関数の作品ID収集が1ページ目から失敗して **run が中断された**、または
+    DLsite の取り込みジョブの作品ID収集が1ページ目から失敗して **run が中断された**、または
     scrape は成功したが0件でした。この run では works が一切更新されず、次の定期実行が
     自動リトライします（SPR-232 で asset fallback を撤去済み）。
     恒常化すると works の更新が完全に止まります。
@@ -180,7 +180,7 @@ resource "google_monitoring_alert_policy" "dlsite_no_data_fetched" {
     ## このアラートが鳴らないケース（SPR-271）
     途中ページの一過性エラー（`作品ID収集エラー (ページ N)`）は対象外です。その場合は
     部分結果で処理を継続し run は完走するため、取りこぼした分は次 run が拾います。
-    そちらは catch-all の「DLsite関数でエラーログ検出」側で通知されます。
+    そちらは catch-all の「DLsite の取り込みジョブでエラーログ検出」側で通知されます。
 
     ## 考えられる原因
     1. DLsiteのHTML/AJAX構造が変更された
@@ -256,7 +256,7 @@ resource "google_monitoring_alert_policy" "dlsite_function_failure" {
        ```
     2. ログに ERROR が無いまま失敗している → プロセスが落ちている。メモリ（512Mi）・タスク timeout（58 分）・
        イメージの起動（直近の Deploy Functions）を確認
-    3. 「統合データ収集エラー」がある → アプリが失敗を返した。DLsite Function Error Alert も鳴っているはず
+    3. 「統合データ収集エラー」がある → アプリが失敗を返した。DLsite Job Error Alert も鳴っているはず
     EOT
     mime_type = "text/markdown"
   }
@@ -428,7 +428,7 @@ resource "google_monitoring_alert_policy" "dlsite_run_absent" {
     （落ちた実行の印は 58 分で無効になる。続くなら、同じジョブが重なって起動され続けている）。
 
     ## 実際に欠けていた場合の原因と確認手順
-    1. Cloud Scheduler 停止/削除・起動の失敗: gcloud scheduler jobs describe fetch-dlsite-individual-api-hourly --location=asia-northeast1
+    1. Cloud Scheduler 停止/削除・起動の失敗: gcloud scheduler jobs describe fetch-dlsite-individual-api-regular --location=asia-northeast1
        （status.code が 0 以外なら、スケジューラがジョブを起動できていない。権限＝run.invoker を確認）
     2. ジョブの消失/起動不能: gcloud run jobs describe fetch-dlsite-unified-data --region=asia-northeast1
     3. 実行が始まっているのにログが無い: gcloud run jobs executions list --job fetch-dlsite-unified-data --region asia-northeast1 --limit 5
@@ -639,7 +639,7 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
     「待つかどうか」を実行時に切り替える設定は無い。長引くときに取れる手段は、次の 2 つ:
 
     1. スケジューラを一時停止する（定期の取り込みを止める。いちばん速い）:
-       gcloud scheduler jobs pause fetch-dlsite-individual-api-hourly --location=asia-northeast1
+       gcloud scheduler jobs pause fetch-dlsite-individual-api-regular --location=asia-northeast1
        再開は resume。**止めているあいだは、DLsite Run Absent Alert とこのアラートの両方が鳴り続ける**
        （意図して止めたなら対応不要）。
        週次フルスイープ（土曜 4:15）は別のスケジューラなので、これだけでは止まらない。土曜をまたいで
