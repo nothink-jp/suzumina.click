@@ -506,7 +506,7 @@ export async function batchFetchIndividualInfo(
 		batchDelay?: number;
 		/**
 		 * この時刻（epoch ms）を過ぎて終わりうるサブバッチは始めない。省略時は時間で打ち切らない。
-		 * 関数の timeout を超えて走り続けるのを防ぐためのもの（SPR-319）。
+		 * ジョブの予算（`JOB_RUN_BUDGET`）を超えて走り続けるのを防ぐためのもの（SPR-319）。
 		 */
 		deadlineAt?: number;
 	} = {},

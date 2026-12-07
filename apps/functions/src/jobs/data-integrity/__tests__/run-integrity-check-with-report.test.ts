@@ -31,8 +31,8 @@ vi.mock("../../../shared/logger", () => ({
 
 import firestore from "../../../infrastructure/database/firestore";
 // テスト対象をインポート（モックの後）
-import { runIntegrityCheckWithReport } from "../check-data-integrity";
 import { runIntegrityCheck } from "../run-integrity-check";
+import { runIntegrityCheckWithReport } from "../run-integrity-check-with-report";
 
 // モック関数をvitestから取得
 const mockCollection = vi.mocked(firestore.collection) as unknown as Mock<

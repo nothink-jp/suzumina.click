@@ -53,19 +53,15 @@ export interface CollectionMetadata {
 	 * 継続中サイクルとの衝突で週次フルスイープがその週丸ごと無音で消えるのを防ぐ）。
 	 */
 	pendingFullSweep?: boolean;
+	// 本番の doc には `recentEventIds`（Pub/Sub の重複配信の判定用・SPR-368）が残っていることがある。
+	// Cloud Run Jobs へ移ってからは誰も読み書きしない（SPR-419）。型には載せない。
 	/**
-	 * SPR-368: 直近に run を開始した CloudEvent の id（= Pub/Sub messageId）。新しい順・件数上限あり。
-	 * Pub/Sub の重複配信（同じ id の再 push）で run を走らせ直さないための判定に使う。
-	 * サイクルの完了でクリアしない（サイクルをまたいで届く重複も弾くため）。
-	 */
-	recentEventIds?: string[];
-	/**
-	 * SPR-417: 「実行中」の印。run の開始時に取り、終了時に消す。実行の重なり（手動実行・二重起動・
-	 * Functions と Cloud Run Jobs の同時実行）を防ぐ。落ちた run の印は `expiresAt` を過ぎたら無効。
+	 * SPR-417: 「実行中」の印。run の開始時に取り、終了時に消す。実行の重なり（手動実行・二重起動）を防ぐ。
+	 * 落ちた run の印は `expiresAt` を過ぎたら無効。
 	 * 読み書きの正本は apps/functions の shared/run-metadata（`acquireRunLock` / `releaseRunLock`）。
 	 */
 	runLock?: {
-		/** 印を取った実行の識別子（Functions は event.id、Jobs は実行名） */
+		/** 印を取った実行の識別子（Cloud Run Jobs の実行名） */
 		holder: string;
 		expiresAt: unknown; // Firestore.Timestamp
 	};

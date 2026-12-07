@@ -345,7 +345,7 @@ resource "google_monitoring_alert_policy" "dlsite_api_batch_all_failed" {
 # 「ログが出ない」ため、ログ内容ベースのアラートは全て沈黙する（SPR-234 分類 B1）。
 # run 開始ログ（3 時間おき・1 日 8 回＝スケジュールの正本は
 # function_dlsite_individual_info_api.tf）を metric 化し、absence 条件で run 途絶そのものを検知する。
-# 「実行中」の印で飛ばされた実行は、開始ログを出さない（＝数えない。fetch-dlsite-unified-data.ts）。
+# 「実行中」の印で飛ばされた実行は、開始ログを出さない（＝数えない。jobs/dlsite/run-unified-data-collection-with-report.ts）。
 #
 # 注意（2026-07-04/07-05 実測の偽陽性・原因確定）: デプロイ後に本アラートが誤発火する
 # 事象が2回発生したが、実行ログ自体は1件も欠けていなかった（gcloud logging read で確認済み）。

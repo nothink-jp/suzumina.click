@@ -81,7 +81,7 @@ async function saveIntegrityCheckResult(result: IntegrityCheckResult): Promise<v
  * 4種の検査（Circle workIds / 孤立Creator / Work-Circle / Creator-Work復元）を実行し、
  * 結果を返す。dryRun=false（既定）の場合のみ Firestore へ修正と結果を書き込む。
  *
- * Cloud Functions ハンドラ（check-data-integrity.ts の `checkDataIntegrity`）からも、
+ * ジョブの入口（run-integrity-check-with-report.ts の `runIntegrityCheckWithReport`）からも、
  * ローカル手動実行・インテグレーションテストからも共通で呼ばれる正本。
  *
  * @param options.dryRun true で書き込みを一切行わない観測専用モード

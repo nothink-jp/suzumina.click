@@ -80,7 +80,7 @@ vi.mock("../../../shared/logger", () => ({
 }));
 
 const { runUnifiedDataCollectionWithReport, WEEKLY_FULL_SWEEP_MODE } = await import(
-	"../fetch-dlsite-unified-data"
+	"../run-unified-data-collection-with-report"
 );
 const logger = vi.mocked(await import("../../../shared/logger"));
 const { computeDueWorkIds, resolveCycleInfo } = await import("../run-unified-data-collection");

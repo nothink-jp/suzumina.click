@@ -3,7 +3,7 @@
  *
  * サイクル解決（継続 or 新規・due-set 計算・fast-lane 並べ替え）→ バッチループ →
  * 完了処理 → creator recompute drain の流れを組み立てる。
- * `runUnifiedDataCollectionWithReport`（fetch-dlsite-unified-data.ts）から `runUnifiedDataCollection` が呼ばれる。
+ * `runUnifiedDataCollectionWithReport`（run-unified-data-collection-with-report.ts）から `runUnifiedDataCollection` が呼ばれる。
  */
 
 import type { CollectionMetadata, WorkDocument } from "@suzumina.click/shared-types";

@@ -12,14 +12,16 @@
  * **creator ごと 1 回だけ** recompute する。これで全スキャンは「実際に変わった少数 creator ×1」
  * に限定され、reads の主因を解消する。
  *
- * 正本: dlsite 関数はスケジュール起動（1h毎・単発。run は長くて約8分）で並行実行が実質ゼロのため、run 単位の
+ * 正本: DLsite の取り込みは 1 プロセスに 1 run（Cloud Run Jobs の 1 タスク）なので、run 単位の
  * 集約は module レベルの Set で足りる。run 開始で {@link resetCreatorRecomputeQueue}、
  * run 末尾（完走・中断・例外いずれの経路でも）に drain する前提。
  *
- * この「単発実行」前提はデプロイ設定 `max-instances=1`（`terraform/function_dlsite_individual_info_api.tf`
- * のヘッダに明記・関数本体は out-of-band 管理）で担保される。将来 concurrency > 1 へ移行する場合は、
- * 別 run が互いのキューを `resetCreatorRecomputeQueue()` で潰しうるため、module-level の Set でなく
- * run-scoped state を引数で引き回す設計へ作り替えること。
+ * この「1 プロセスに 1 run」は、ジョブの `task_count = 1`（`terraform/job_dlsite.tf`）と、入口が 1 回の起動で
+ * 1 run しか走らせないこと（`jobs/run-job.ts`）で成り立つ。実行どうしが重なっても（「実行中」の印は判定に
+ * 失敗すると通す＝`acquireRunLockFailOpen`）、プロセスが別なのでこのキューは混ざらない。
+ * 1 プロセスの中で複数の run を並べて走らせる形に変える場合は、別 run が互いのキューを
+ * `resetCreatorRecomputeQueue()` で潰しうるため、module-level の Set でなく run-scoped state を
+ * 引数で引き回す設計へ作り替えること。
  */
 
 const queued = new Set<string>();
