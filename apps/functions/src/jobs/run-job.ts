@@ -1,14 +1,10 @@
 /**
  * Cloud Run Jobs 用の入口（イベント無しで起動する。SPR-415 / 設計は SPR-358）
  *
- * Functions の CloudEvent ハンドラ（endpoints/）と同じ本体を、引数のモードで呼び分ける。
- * 開始・完了のログは、ハンドラと共有する `*WithReport` が出す（`message` とキーが同じ）。
- * DLsite のログベースメトリクスは、Jobs（`cloud_run_job` / `job_name`）と Functions の両方のログを拾い、
- * アラートは Jobs を見る（terraform/monitoring_dlsite.tf・SPR-417）。整合性チェックの監視は、まだ Functions 向け
- * （ジョブへ移すときに直す＝SPR-416）。
+ * DLsite の取り込みと整合性チェックを、引数のモードで呼び分ける。開始・完了のログは `*WithReport` が出す。
+ * 監視は Jobs のログ（`cloud_run_job` / `job_name`）を見る（terraform/monitoring_dlsite.tf ほか）。
  *
- * - 重複配信の判定（`event.id`）は通らない。Pub/Sub を経由しないため。実行の重なりは「実行中」の印で防ぐ
- *   （`runUnifiedDataCollectionWithReport`・SPR-417）。
+ * - 実行の重なりは「実行中」の印で防ぐ（`runUnifiedDataCollectionWithReport`・SPR-417）。
  * - DLsite のモードは `JOB_RUN_BUDGET`（55 分・レート制限を待って続ける）で走る。
  * - YouTube のモードは無い。YouTube は Functions に残す（SPR-358）。
  */
@@ -18,7 +14,6 @@ import {
 	runUnifiedDataCollectionWithReport,
 	WEEKLY_FULL_SWEEP_MODE,
 } from "../endpoints/dlsite/fetch-dlsite-unified-data";
-import { JOB_RUN_BUDGET } from "../endpoints/dlsite/process-batch";
 import * as logger from "../shared/logger";
 import { logRuntimeMemoryLimits } from "../shared/memory-diagnostics";
 
@@ -26,7 +21,7 @@ import { logRuntimeMemoryLimits } from "../shared/memory-diagnostics";
 const JOB_MODES = ["dlsite", "dlsite-full-sweep", "integrity"] as const;
 export type JobMode = (typeof JOB_MODES)[number];
 
-/** 通常の取り込みの mode 値（Scheduler が Functions へ渡しているペイロードと同じ文字列） */
+/** 通常の取り込みの mode 値（開始ログの `mode` に載る。Functions の頃のペイロードと同じ文字列のまま） */
 const DLSITE_NORMAL_MODE = "individual_info_api_unified";
 
 function isJobMode(value: string | undefined): value is JobMode {
@@ -57,7 +52,6 @@ export async function runJob(mode: JobMode): Promise<boolean> {
 	const dlsiteRun = {
 		trigger,
 		runId: process.env.CLOUD_RUN_EXECUTION ?? `local-${process.pid}-${Date.now()}`,
-		budget: JOB_RUN_BUDGET,
 	};
 
 	switch (mode) {
@@ -73,8 +67,8 @@ export async function runJob(mode: JobMode): Promise<boolean> {
 /**
  * 整合性チェックを走らせ、成否を返す（例外は投げない）
  *
- * `runIntegrityCheckWithReport` は、失敗を ERROR（「データ整合性チェックエラー」）で出してから投げ直す
- * （Functions では 5xx にするため）。ここで受けずに `main` まで届かせると、同じ失敗が「ジョブが失敗しました」で
+ * `runIntegrityCheckWithReport` は、失敗を ERROR（「データ整合性チェックエラー」）で出してから投げ直す。
+ * ここで受けずに `main` まで届かせると、同じ失敗が「ジョブが失敗しました」で
  * もう 1 回 ERROR になり、エラーの件数を数えるメトリクス（data_integrity_function_errors）が 2 と数える（SPR-416）。
  */
 async function runIntegrityCheckForJob(trigger: Record<string, unknown>): Promise<boolean> {

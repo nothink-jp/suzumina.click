@@ -1,40 +1,19 @@
 /**
- * データ整合性検証エンドポイント（薄いハンドラ）
+ * データ整合性検証の入口（オーケストレータ呼び出し → 開始・完了のログ）
  *
- * CloudEvent の受領 → 重複配信の判定 → オーケストレータ呼び出し → 結果ログのみを担う。
  * 本処理は run-integrity-check.ts の `runIntegrityCheck`。
- *
- * 起動の経路は 2 つある。どちらも `runIntegrityCheckWithReport` を通るので、開始・完了のログは同じ形で出る:
- * - Functions: `checkDataIntegrity`（CloudEvent。このファイル）
- * - Cloud Run Jobs: `jobs/run-job.ts`（イベント無し。SPR-415）
+ * 呼ぶのは Cloud Run Jobs の入口（`jobs/run-job.ts`）だけ。Functions の CloudEvent ハンドラ
+ * （`checkDataIntegrity`）は SPR-419 で削除した。同じ週にやり直すときは、ジョブ `check-data-integrity` を
+ * 手動で実行するか、`tools/core/run-data-integrity-check.ts` を使う。
  */
 
-import type { CloudEvent } from "@google-cloud/functions-framework";
 import * as logger from "../../shared/logger";
-import { claimRunEventFailOpen } from "../../shared/run-metadata";
-import { integrityCheckRunEventClaim, runIntegrityCheck } from "./run-integrity-check";
-
-/**
- * Cloud Functions エントリーポイント
- *
- * 本番スケジュール実行用。常に dryRun=false（修正を書き込む）。
- * 同じメッセージの重複配信・再送（同じ event.id）では run を走らせず、正常終了（= ack）する（SPR-369）。
- * 落ちた run の再送も弾くので、同じ週にやり直すときはトピック（data-integrity-check-trigger）へ
- * 手動で publish する（新しい messageId になる）か、`tools/core/run-data-integrity-check.ts` を使う。
- */
-export async function checkDataIntegrity(event: CloudEvent<unknown>): Promise<void> {
-	if (!(await claimRunEventFailOpen(event.id, integrityCheckRunEventClaim))) {
-		logger.warn("重複配信のためデータ整合性チェックをスキップ", { eventId: event.id });
-		return;
-	}
-
-	await runIntegrityCheckWithReport({ eventId: event.id, eventType: event.type });
-}
+import { runIntegrityCheck } from "./run-integrity-check";
 
 /**
  * 整合性チェックを 1 回走らせ（dryRun=false＝修正を書き込む）、開始・完了・失敗をログに残す
  *
- * 失敗したら例外を投げ直す（Functions は 5xx、Jobs は 0 以外の終了コードになる）。
+ * 失敗したら例外を投げ直す（Jobs は 0 以外の終了コードになる）。
  * **投げるのは、ERROR（「データ整合性チェックエラー」）を出したあとだけ。** `jobs/run-job.ts` の
  * `runIntegrityCheckForJob` は、これを前提に、受けた例外をログに出し直さない（出すと ERROR が 2 件になる＝SPR-416）。
  * この関数の `try` の外に、投げうる処理を足さない。足すなら、そこでも ERROR を出してから投げる。

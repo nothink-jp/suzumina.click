@@ -1,10 +1,8 @@
 /**
  * Pub/Subペイロードの`mode`デコードユーティリティ
  *
- * DLsite（`fetchDLsiteUnifiedData`）とYouTube（`fetchYouTubeVideos`）双方の
- * Cloud Schedulerトリガーが、同一関数・同一トピックを週次フルスイープ等の
- * 別モードで起動するために使う共通パターン（レビュー指摘: 元は2ファイルに
- * 同一実装が複製されていた）。
+ * YouTube（`fetchYouTubeVideos`）の Cloud Scheduler トリガーが、同一関数・同一トピックを
+ * 別モードで起動するために使う。DLsite は Cloud Run Jobs へ移り、Pub/Sub を通らなくなった（SPR-419）。
  */
 
 import * as logger from "./logger";

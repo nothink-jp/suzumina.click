@@ -1,66 +1,26 @@
 /**
- * DLsite 統合データ収集エンドポイント（薄いハンドラ）
+ * DLsite 統合データ収集の入口（「実行中」の印 → オーケストレータ呼び出し → 開始・完了のログ）
  *
- * CloudEvent の unwrap（mode 判定）→ 重複配信の判定 → 「実行中」の印 → オーケストレータ呼び出し → 結果ログのみを担う。
  * 本処理は run-unified-data-collection.ts の `runUnifiedDataCollection`。
- *
- * 起動の経路は 2 つある。どちらも `runUnifiedDataCollectionWithReport` を通るので、開始・完了のログは
- * 同じ `message` とキーで出る（アラートのフィルタは Functions 向けのまま＝jobs/run-job.ts の冒頭を参照）:
- * - Functions: `fetchDLsiteUnifiedData`（CloudEvent。このファイル）
- * - Cloud Run Jobs: `jobs/run-job.ts`（イベント無し。SPR-415）
+ * 呼ぶのは Cloud Run Jobs の入口（`jobs/run-job.ts`）だけ。Functions の CloudEvent ハンドラ
+ * （`fetchDLsiteUnifiedData`）は SPR-419 で削除した。
  */
 
-import type { CloudEvent } from "@google-cloud/functions-framework";
 import { Timestamp } from "../../infrastructure/database/firestore";
 import * as logger from "../../shared/logger";
-import { decodePubsubMode, type MessagePublishedData } from "../../shared/pubsub-utils";
-import {
-	acquireRunLockFailOpen,
-	claimRunEventFailOpen,
-	releaseRunLock,
-} from "../../shared/run-metadata";
-import { unifiedRunEventClaim, unifiedRunLock, updateUnifiedMetadata } from "./collection-metadata";
-import { FUNCTION_RUN_BUDGET, type RunBudget } from "./process-batch";
+import { acquireRunLockFailOpen, releaseRunLock } from "../../shared/run-metadata";
+import { unifiedRunLock, updateUnifiedMetadata } from "./collection-metadata";
+import { JOB_RUN_BUDGET } from "./process-batch";
 import { runUnifiedDataCollection } from "./run-unified-data-collection";
 
-/**
- * Cloud Functions エントリーポイント
- *
- * 同じメッセージの重複配信（同じ event.id）では run を走らせず、正常終了（= ack）する（SPR-368）。
- * 「統合データ収集開始」は run を実際に始めたときだけ出す（ログベースメトリクス
- * `dlsite_run_started` が数える＝重複を run として数えない）。
- */
-export async function fetchDLsiteUnifiedData(
-	event: CloudEvent<MessagePublishedData>,
-): Promise<void> {
-	const mode = decodePubsubMode(event.data);
-
-	try {
-		if (!(await claimRunEventFailOpen(event.id, unifiedRunEventClaim))) {
-			logger.warn("重複配信のため統合データ収集をスキップ", { eventId: event.id, mode });
-			return;
-		}
-	} catch (error) {
-		await recordUnexpectedError(error);
-		return;
-	}
-
-	await runUnifiedDataCollectionWithReport({
-		mode,
-		trigger: { eventId: event.id, eventType: event.type },
-		runId: event.id,
-		budget: FUNCTION_RUN_BUDGET,
-	});
-}
-
-/** Scheduler のペイロード（Functions）とジョブの引数（Jobs）が共有する、週次フルスイープの mode 値 */
+/** 週次フルスイープの mode 値（`jobs/run-job.ts` が渡す） */
 export const WEEKLY_FULL_SWEEP_MODE = "weekly_full_sweep";
 
 /**
  * 統合データ収集を 1 回走らせ、開始・完了・失敗をログに残す
  *
- * 例外は投げない（予期しないエラーはログとメタデータに記録する）。**戻り値が「この run が成功したか」**。
- * Functions のハンドラは戻り値を使わない（失敗しても ack する＝再配信させない）。Jobs は終了コードに使う。
+ * 例外は投げない（予期しないエラーはログとメタデータに記録する）。**戻り値が「この run が成功したか」**
+ * （Jobs の終了コードに使う）。
  *
  * ほかの実行が進行中（「実行中」の印が期限内）なら、何もせずに true を返す（SPR-417）。開始ログも出さない。
  * 週次フルスイープがこれで飛ばされたときは `pendingFullSweep` を立て、次の新規サイクルが拾い直す
@@ -70,19 +30,17 @@ export const WEEKLY_FULL_SWEEP_MODE = "weekly_full_sweep";
  *
  * @param params.mode `WEEKLY_FULL_SWEEP_MODE` なら週次フルスイープ。それ以外・undefined は通常 run
  * @param params.trigger 起動元を識別するための情報（開始ログにそのまま載る）
- * @param params.runId この実行の識別子（印の持ち主）。Functions は event.id、Jobs は実行名
- * @param params.budget この run の予算。起動の経路で決まる（Functions / Jobs）
+ * @param params.runId この実行の識別子（印の持ち主）。Jobs の実行名
  */
 export async function runUnifiedDataCollectionWithReport(params: {
 	mode: string | undefined;
 	trigger: Record<string, unknown>;
 	runId: string;
-	budget: RunBudget;
 }): Promise<boolean> {
-	const { mode, trigger, runId, budget } = params;
+	const { mode, trigger, runId } = params;
 	const isWeeklyFullSweep = mode === WEEKLY_FULL_SWEEP_MODE;
 
-	if (!(await acquireRunLockFailOpen(runId, budget.lockTtlMs, unifiedRunLock))) {
+	if (!(await acquireRunLockFailOpen(runId, JOB_RUN_BUDGET.lockTtlMs, unifiedRunLock))) {
 		logger.warn("別の実行が進行中のため統合データ収集をスキップ", { ...trigger, mode });
 		return deferFullSweepIfNeeded(isWeeklyFullSweep);
 	}
@@ -96,7 +54,7 @@ export async function runUnifiedDataCollectionWithReport(params: {
 			timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		});
 
-		const result = await runUnifiedDataCollection(isWeeklyFullSweep, budget);
+		const result = await runUnifiedDataCollection(isWeeklyFullSweep);
 
 		if (result.error) {
 			logger.error(`統合データ収集エラー: ${result.error}`);

@@ -1,10 +1,9 @@
 /**
- * DLsite 統合データ収集エンドポイントのテスト（SPR-229: computeDueWorkIds / resolveCycleInfo /
- * fetchDLsiteUnifiedData 中心・SPR-368: 重複配信の判定。判定そのものは shared/__tests__/run-metadata.test.ts）
+ * DLsite 統合データ収集のテスト（SPR-229: computeDueWorkIds / resolveCycleInfo /
+ * runUnifiedDataCollectionWithReport 中心）
  *
- * レビュー指摘（この専用エンドポイントに直接のテストが無い）への対応。
- * computeDueWorkIds/resolveCycleInfoの単体テストに加え、fetchDLsiteUnifiedDataの
- * エントリポイントを外部依存（Firestore・スクレイプ・DLsite API呼び出し・統合処理）を
+ * computeDueWorkIds/resolveCycleInfoの単体テストに加え、runUnifiedDataCollectionWithReport（ジョブの入口が呼ぶ）を
+ * 外部依存（Firestore・スクレイプ・DLsite API呼び出し・統合処理）を
  * モックしたうえで新規サイクル/継続run/週次フルスイープ/エラー経路について検証する。
  */
 
@@ -80,11 +79,11 @@ vi.mock("../../../shared/logger", () => ({
 	error: vi.fn(),
 }));
 
-const { fetchDLsiteUnifiedData, runUnifiedDataCollectionWithReport, WEEKLY_FULL_SWEEP_MODE } =
-	await import("../fetch-dlsite-unified-data");
+const { runUnifiedDataCollectionWithReport, WEEKLY_FULL_SWEEP_MODE } = await import(
+	"../fetch-dlsite-unified-data"
+);
 const logger = vi.mocked(await import("../../../shared/logger"));
 const { computeDueWorkIds, resolveCycleInfo } = await import("../run-unified-data-collection");
-const { FUNCTION_RUN_BUDGET, JOB_RUN_BUDGET } = await import("../process-batch");
 const { bulkCheckPriceHistoryExistsToday } = await import("../../../services/price-history");
 const { collectWorkListingForProduction } = await import(
 	"../../../services/dlsite/work-id-collector"
@@ -115,32 +114,18 @@ const transactionMock = (
 		__transaction: Record<"get" | "update" | "set", ReturnType<typeof vi.fn>>;
 	}
 ).__transaction;
-const runTransactionMock = vi.mocked(firestoreMock.default.runTransaction);
-
-/** トランザクション内で読まれるメタデータ doc（recentEventIds の判定対象） */
-function metadataSnapshot(recentEventIds?: string[]) {
-	return {
-		exists: true,
-		data: () => ({ isInProgress: false, lastFetchedAt: null, recentEventIds }),
-	};
-}
 
 function makeApiResponse(workno: string): DLsiteApiResponse {
 	return { workno, work_name: `テスト作品${workno}`, price: 1000 } as unknown as DLsiteApiResponse;
 }
 
-// 本番GCFv2（Eventarc経由）と同じMessagePublishedData envelope（message一段ネスト）で
-// 組み立てる。平坦形（event.data.data直下）でモックするとテストだけ通って本番で
-// mode検出が縮退する（SPR-229/230の週次フルスイープ未発火の回帰）。
-// id は Pub/Sub の messageId（重複配信では同じ id が再び届く・SPR-368）。
-function pubsubEvent(payload?: Record<string, unknown>, id = "message-1") {
-	return {
-		id,
-		type: "google.cloud.pubsub.topic.v1.messagePublished",
-		data: payload
-			? { message: { data: Buffer.from(JSON.stringify(payload)).toString("base64") } }
-			: undefined,
-	} as unknown as Parameters<typeof fetchDLsiteUnifiedData>[0];
+/** ジョブの入口（jobs/run-job.ts）と同じ形で 1 回走らせる */
+function runCollection(mode = "individual_info_api_unified"): Promise<boolean> {
+	return runUnifiedDataCollectionWithReport({
+		mode,
+		trigger: { jobMode: "dlsite" },
+		runId: "dlsite-test",
+	});
 }
 
 function makeWork(overrides: Partial<WorkDocument> = {}): WorkDocument {
@@ -345,7 +330,7 @@ describe("resolveCycleInfo（継続run分岐）", () => {
 	});
 });
 
-describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
+describe("runUnifiedDataCollectionWithReport（入口から本体まで）", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		getMetadataMock.mockResolvedValue({ exists: false });
@@ -372,7 +357,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			failedWorkIds: [],
 		});
 
-		await fetchDLsiteUnifiedData(pubsubEvent());
+		await runCollection();
 
 		expect(collectWorkListingForProduction).toHaveBeenCalledTimes(1);
 		expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ001", "RJ002"], expect.any(Object));
@@ -387,7 +372,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
 		vi.mocked(getExistingWorksMap).mockRejectedValue(new Error("既存作品データの取得に失敗"));
 
-		await fetchDLsiteUnifiedData(pubsubEvent());
+		await runCollection();
 
 		expect(batchFetchIndividualInfo).not.toHaveBeenCalled();
 		expect(processBatchUnifiedDLsiteData).not.toHaveBeenCalled();
@@ -419,7 +404,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		it("検索結果の価格が保存値と同じなら、due-setから除外される", async () => {
 			setup([["RJ_STABLE_SKIP", { price: 1100 }]]);
 
-			await fetchDLsiteUnifiedData(pubsubEvent());
+			await runCollection();
 
 			expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ_NEW"], expect.any(Object));
 		});
@@ -427,7 +412,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		it("検索結果の価格が保存値と違えば、その run で取り直す", async () => {
 			setup([["RJ_STABLE_SKIP", { price: 550 }]]);
 
-			await fetchDLsiteUnifiedData(pubsubEvent());
+			await runCollection();
 
 			expect(batchFetchIndividualInfo).toHaveBeenCalledWith(
 				["RJ_NEW", "RJ_STABLE_SKIP"],
@@ -438,7 +423,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		it("検索結果から価格が読めなければ、取り直す側に倒す（HTML の形が変わっても取り損ねない）", async () => {
 			setup([]);
 
-			await fetchDLsiteUnifiedData(pubsubEvent());
+			await runCollection();
 
 			expect(batchFetchIndividualInfo).toHaveBeenCalledWith(
 				["RJ_NEW", "RJ_STABLE_SKIP"],
@@ -471,7 +456,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			failedWorkIds: [],
 		});
 
-		await fetchDLsiteUnifiedData(pubsubEvent({ mode: "weekly_full_sweep" }));
+		await runCollection(WEEKLY_FULL_SWEEP_MODE);
 
 		// 週次フルスイープなのでstable-skip相当も含め全件取得する
 		const [calledWorkIds] = vi.mocked(batchFetchIndividualInfo).mock.calls[0] ?? [];
@@ -494,7 +479,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			failedWorkIds: [],
 		});
 
-		await fetchDLsiteUnifiedData(pubsubEvent());
+		await runCollection();
 
 		expect(collectWorkListingForProduction).not.toHaveBeenCalled();
 		expect(batchFetchIndividualInfo).toHaveBeenCalledWith(["RJ001"], expect.any(Object));
@@ -503,65 +488,39 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 	it("作品ID収集が失敗した場合、runを中断しエラーを記録する（例外を投げない）", async () => {
 		vi.mocked(collectWorkListingForProduction).mockRejectedValue(new Error("scrape failed"));
 
-		await expect(fetchDLsiteUnifiedData(pubsubEvent())).resolves.toBeUndefined();
+		await expect(runCollection()).resolves.toBe(false);
 
 		expect(batchFetchIndividualInfo).not.toHaveBeenCalled();
 	});
 
 	describe("レート制限（SPR-408）", () => {
-		it("429 で打ち切られたら cursor を進めずに中断し、alert 付きの WARN を出す", async () => {
-			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001", "RJ002"]));
+		it("1件も取れず、待つ時間も無いまま終えても「APIレスポンスなし」（全面停止アラートの契約）は出さない", async () => {
+			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
+			// Retry-After が予算（54 分）より長い＝待たずに終える
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
-				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
+				results: new Map(),
 				failedWorkIds: [],
-				interruption: { reason: "rate_limit", retryAfterSeconds: 300, skippedWorkIds: ["RJ002"] },
+				interruption: { reason: "rate_limit", retryAfterSeconds: 3600, skippedWorkIds: ["RJ001"] },
 			});
 
-			await fetchDLsiteUnifiedData(pubsubEvent());
+			await runCollection();
 
-			// 取れた分は保存する
-			expect(processBatchUnifiedDLsiteData).toHaveBeenCalledWith(
-				[makeApiResponse("RJ001")],
-				expect.any(Object),
-			);
-			expect(logger.warn).toHaveBeenCalledWith(
-				"DLsite レート制限により run を中断",
-				expect.objectContaining({
-					alert: "dlsite_rate_limited",
-					batchNumber: 1,
-					retryAfterSeconds: 300,
-				}),
+			expect(batchFetchIndividualInfo).toHaveBeenCalledTimes(1);
+			expect(processBatchUnifiedDLsiteData).not.toHaveBeenCalled();
+			expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("APIレスポンスなし"));
+			expect(logger.info).toHaveBeenCalledWith(
+				"DLsite レート制限: 待つ時間が残っていないため run を終了",
+				expect.objectContaining({ batchNumber: 1, retryAfterSeconds: 3600 }),
 			);
 			// 次の run が同じバッチからやり直す
 			expect(updateMock).toHaveBeenCalledWith(
 				expect.objectContaining({ currentBatch: 0, lastError: "レート制限により中断" }),
 			);
-			// サイクルは完了扱いにしない
-			expect(logger.info).not.toHaveBeenCalledWith("全バッチ処理完了", expect.anything());
-		});
-
-		it("1件も取れずに打ち切られても「APIレスポンスなし」（全面停止アラートの契約）は出さない", async () => {
-			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
-			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
-				results: new Map(),
-				failedWorkIds: [],
-				interruption: { reason: "rate_limit", skippedWorkIds: ["RJ001"] },
-			});
-
-			await fetchDLsiteUnifiedData(pubsubEvent());
-
-			expect(processBatchUnifiedDLsiteData).not.toHaveBeenCalled();
-			expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("APIレスポンスなし"));
-			expect(logger.warn).toHaveBeenCalledWith(
-				"DLsite レート制限により run を中断",
-				expect.objectContaining({ alert: "dlsite_rate_limited" }),
-			);
-			expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({ currentBatch: 0 }));
 		});
 	});
 
 	describe("API 取得の締め切り（SPR-319）", () => {
-		it("取得に run 起動時刻 + 520秒 の締め切りを渡す", async () => {
+		it("取得に run 起動時刻 + 55 分 の締め切りを渡す", async () => {
 			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
@@ -569,11 +528,11 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			});
 			const before = Date.now();
 
-			await fetchDLsiteUnifiedData(pubsubEvent());
+			await runCollection();
 
 			const [, options] = vi.mocked(batchFetchIndividualInfo).mock.calls[0] ?? [];
-			expect(options?.deadlineAt).toBeGreaterThanOrEqual(before + 520_000);
-			expect(options?.deadlineAt).toBeLessThanOrEqual(Date.now() + 520_000);
+			expect(options?.deadlineAt).toBeGreaterThanOrEqual(before + 55 * 60_000);
+			expect(options?.deadlineAt).toBeLessThanOrEqual(Date.now() + 55 * 60_000);
 		});
 
 		it("締め切りで打ち切られたら cursor を進めずに中断し、レート制限のアラートは出さない", async () => {
@@ -584,7 +543,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				interruption: { reason: "deadline", skippedWorkIds: ["RJ002"] },
 			});
 
-			await fetchDLsiteUnifiedData(pubsubEvent());
+			await runCollection();
 
 			// 取れた分は保存する
 			expect(processBatchUnifiedDLsiteData).toHaveBeenCalledWith(
@@ -595,11 +554,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				"API取得の締め切りにより run を中断",
 				expect.objectContaining({ batchNumber: 1, totalBatches: 1 }),
 			);
-			// レート制限ではないので、log-based メトリクスの契約キーは付けない
-			expect(logger.warn).not.toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({ alert: "dlsite_rate_limited" }),
-			);
 			// 次の run が同じバッチからやり直す
 			expect(updateMock).toHaveBeenCalledWith(
 				expect.objectContaining({ currentBatch: 0, lastError: "API取得の締め切りにより中断" }),
@@ -608,8 +562,8 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		});
 	});
 
-	describe("runUnifiedDataCollectionWithReport（Functions と Jobs が共有する本体。SPR-415）", () => {
-		it("成功したら true を返し、開始ログに起動元の情報を載せる（重複配信の判定は通らない）", async () => {
+	describe("runUnifiedDataCollectionWithReport（開始・完了のログと戻り値。SPR-415）", () => {
+		it("成功したら true を返し、開始ログに起動元の情報を載せる", async () => {
 			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
 			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
 				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
@@ -620,7 +574,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				mode: "individual_info_api_unified",
 				trigger: { jobMode: "dlsite", execution: "dlsite-abc" },
 				runId: "dlsite-abc",
-				budget: JOB_RUN_BUDGET,
 			});
 
 			expect(ok).toBe(true);
@@ -633,11 +586,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 					mode: "individual_info_api_unified",
 					週次フルスイープ: false,
 				}),
-			);
-			// 重複配信の判定（recentEventIds）は通らない。書くのは「実行中」の印だけ
-			expect(transactionMock.set).not.toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({ recentEventIds: expect.anything() }),
 			);
 		});
 
@@ -652,7 +600,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				mode: WEEKLY_FULL_SWEEP_MODE,
 				trigger: {},
 				runId: "run-1",
-				budget: FUNCTION_RUN_BUDGET,
 			});
 
 			expect(logger.info).toHaveBeenCalledWith(
@@ -669,18 +616,16 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 					mode: undefined,
 					trigger: {},
 					runId: "run-1",
-					budget: FUNCTION_RUN_BUDGET,
 				}),
 			).resolves.toBe(false);
 		});
 	});
 
-	describe("レート制限を待って続ける（Cloud Run Jobs の予算。SPR-417）", () => {
+	describe("レート制限を待って続ける（SPR-417）", () => {
 		const jobRun = {
 			mode: "individual_info_api_unified",
 			trigger: { jobMode: "dlsite" },
 			runId: "dlsite-abc",
-			budget: JOB_RUN_BUDGET,
 		};
 
 		beforeEach(() => {
@@ -727,11 +672,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 					waitCount: 1,
 					remainingInBatch: 2,
 				}),
-			);
-			// ブロックは平常。アラートの契約キーは出さない
-			expect(logger.warn).not.toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({ alert: "dlsite_rate_limited" }),
 			);
 			expect(logger.info).toHaveBeenCalledWith("全バッチ処理完了", expect.anything());
 			expect(logger.info).toHaveBeenCalledWith(
@@ -845,10 +785,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				"DLsite レート制限: 待つ時間が残っていないため run を終了",
 				expect.objectContaining({ batchNumber: 1, retryAfterSeconds: 1800 }),
 			);
-			expect(logger.warn).not.toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({ alert: "dlsite_rate_limited" }),
-			);
 			expect(updateMock).toHaveBeenCalledWith(
 				expect.objectContaining({ currentBatch: 0, lastError: "レート制限により中断" }),
 			);
@@ -879,29 +815,6 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				expect.objectContaining({ apiCalls: 2, worksFetched: 0 }),
 			);
 		});
-
-		it("Functions の予算では待たない（1 回で打ち切り、alert 付きの WARN を出す）", async () => {
-			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
-			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
-				results: new Map(),
-				failedWorkIds: [],
-				interruption: { reason: "rate_limit", retryAfterSeconds: 60, skippedWorkIds: ["RJ001"] },
-			});
-
-			await expect(
-				runUnifiedDataCollectionWithReport({ ...jobRun, budget: FUNCTION_RUN_BUDGET }),
-			).resolves.toBe(true);
-
-			expect(batchFetchIndividualInfo).toHaveBeenCalledTimes(1);
-			expect(logger.info).not.toHaveBeenCalledWith(
-				"DLsite レート制限のため待機",
-				expect.anything(),
-			);
-			expect(logger.warn).toHaveBeenCalledWith(
-				"DLsite レート制限により run を中断",
-				expect.objectContaining({ alert: "dlsite_rate_limited" }),
-			);
-		});
 	});
 
 	describe("実行の重なり（「実行中」の印。SPR-417）", () => {
@@ -913,11 +826,10 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 				runLock: { holder: "other-run", expiresAt: { toMillis: () => Date.now() + 60_000 } },
 			}),
 		};
-		const functionRun = {
+		const jobRun = {
 			mode: "individual_info_api_unified",
-			trigger: { eventId: "message-1" },
-			runId: "message-1",
-			budget: FUNCTION_RUN_BUDGET,
+			trigger: { execution: "dlsite-abc" },
+			runId: "dlsite-abc",
 		};
 
 		it("印を取ってから走り、終わったら自分の印を消す", async () => {
@@ -929,14 +841,14 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			// 1 回目（取る）は印なし、2 回目（消す）は自分の印が残っている
 			transactionMock.get.mockResolvedValueOnce({ exists: false }).mockResolvedValueOnce({
 				exists: true,
-				data: () => ({ runLock: { holder: "message-1", expiresAt: { toMillis: () => 0 } } }),
+				data: () => ({ runLock: { holder: "dlsite-abc", expiresAt: { toMillis: () => 0 } } }),
 			});
 
-			await expect(runUnifiedDataCollectionWithReport(functionRun)).resolves.toBe(true);
+			await expect(runUnifiedDataCollectionWithReport(jobRun)).resolves.toBe(true);
 
 			expect(transactionMock.set).toHaveBeenCalledWith(
 				expect.anything(),
-				expect.objectContaining({ runLock: expect.objectContaining({ holder: "message-1" }) }),
+				expect.objectContaining({ runLock: expect.objectContaining({ holder: "dlsite-abc" }) }),
 			);
 			expect(transactionMock.update).toHaveBeenCalledWith(expect.anything(), {
 				runLock: "__delete__",
@@ -946,13 +858,13 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 		it("ほかの実行が進行中なら、何も走らせず・開始ログも出さずに正常終了する", async () => {
 			transactionMock.get.mockResolvedValue(otherRunLock);
 
-			await expect(runUnifiedDataCollectionWithReport(functionRun)).resolves.toBe(true);
+			await expect(runUnifiedDataCollectionWithReport(jobRun)).resolves.toBe(true);
 
 			expect(collectWorkListingForProduction).not.toHaveBeenCalled();
 			expect(logger.info).not.toHaveBeenCalledWith("統合データ収集開始", expect.anything());
 			expect(logger.warn).toHaveBeenCalledWith(
 				"別の実行が進行中のため統合データ収集をスキップ",
-				expect.objectContaining({ eventId: "message-1" }),
+				expect.objectContaining({ execution: "dlsite-abc" }),
 			);
 			// 通常の run は pendingFullSweep を立てない。ほかの実行の印も消さない
 			expect(updateMock).not.toHaveBeenCalled();
@@ -963,7 +875,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			transactionMock.get.mockResolvedValue(otherRunLock);
 
 			await expect(
-				runUnifiedDataCollectionWithReport({ ...functionRun, mode: WEEKLY_FULL_SWEEP_MODE }),
+				runUnifiedDataCollectionWithReport({ ...jobRun, mode: WEEKLY_FULL_SWEEP_MODE }),
 			).resolves.toBe(true);
 
 			expect(collectWorkListingForProduction).not.toHaveBeenCalled();
@@ -975,7 +887,7 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			updateMock.mockRejectedValueOnce(new Error("UNAVAILABLE"));
 
 			await expect(
-				runUnifiedDataCollectionWithReport({ ...functionRun, mode: WEEKLY_FULL_SWEEP_MODE }),
+				runUnifiedDataCollectionWithReport({ ...jobRun, mode: WEEKLY_FULL_SWEEP_MODE }),
 			).resolves.toBe(false);
 		});
 
@@ -983,82 +895,14 @@ describe("fetchDLsiteUnifiedData（エントリポイント統合）", () => {
 			vi.mocked(collectWorkListingForProduction).mockRejectedValue(new Error("scrape failed"));
 			transactionMock.get.mockResolvedValueOnce({ exists: false }).mockResolvedValueOnce({
 				exists: true,
-				data: () => ({ runLock: { holder: "message-1", expiresAt: { toMillis: () => 0 } } }),
+				data: () => ({ runLock: { holder: "dlsite-abc", expiresAt: { toMillis: () => 0 } } }),
 			});
 
-			await expect(runUnifiedDataCollectionWithReport(functionRun)).resolves.toBe(false);
+			await expect(runUnifiedDataCollectionWithReport(jobRun)).resolves.toBe(false);
 
 			expect(transactionMock.update).toHaveBeenCalledWith(expect.anything(), {
 				runLock: "__delete__",
 			});
-		});
-	});
-
-	describe("重複配信（SPR-368）", () => {
-		it("初めて見る event.id なら記録してから run を走らせ、開始ログに eventId を出す", async () => {
-			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
-			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
-				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
-				failedWorkIds: [],
-			});
-
-			await fetchDLsiteUnifiedData(pubsubEvent(undefined, "message-new"));
-
-			expect(transactionMock.set).toHaveBeenCalledWith(
-				expect.anything(),
-				expect.objectContaining({ recentEventIds: ["message-new"] }),
-			);
-			expect(logger.info).toHaveBeenCalledWith(
-				"統合データ収集開始",
-				expect.objectContaining({ eventId: "message-new" }),
-			);
-			expect(collectWorkListingForProduction).toHaveBeenCalledTimes(1);
-		});
-
-		it("記録済みの event.id なら run を走らせず、開始ログも出さずに正常終了する（= ack）", async () => {
-			transactionMock.get.mockResolvedValue(metadataSnapshot(["message-dup"]));
-
-			await expect(
-				fetchDLsiteUnifiedData(pubsubEvent(undefined, "message-dup")),
-			).resolves.toBeUndefined();
-
-			expect(collectWorkListingForProduction).not.toHaveBeenCalled();
-			expect(getMetadataMock).not.toHaveBeenCalled();
-			expect(logger.info).not.toHaveBeenCalledWith("統合データ収集開始", expect.anything());
-			expect(logger.warn).toHaveBeenCalledWith(
-				"重複配信のため統合データ収集をスキップ",
-				expect.objectContaining({ eventId: "message-dup" }),
-			);
-		});
-
-		it("重複の判定が失敗したら、判定せずに run を走らせる（fail-open・週次フルスイープを消さない）", async () => {
-			runTransactionMock.mockRejectedValueOnce(new Error("ABORTED: too much contention"));
-			vi.mocked(collectWorkListingForProduction).mockResolvedValue(collected(["RJ001"]));
-			vi.mocked(batchFetchIndividualInfo).mockResolvedValue({
-				results: new Map([["RJ001", makeApiResponse("RJ001")]]),
-				failedWorkIds: [],
-			});
-
-			await expect(
-				fetchDLsiteUnifiedData(pubsubEvent({ mode: "weekly_full_sweep" })),
-			).resolves.toBeUndefined();
-
-			expect(logger.warn).toHaveBeenCalledWith(
-				"重複配信の判定に失敗したため、判定せずに run を実行",
-				expect.objectContaining({
-					eventId: "message-1",
-					error: expect.objectContaining({ message: "ABORTED: too much contention" }),
-				}),
-			);
-			expect(logger.info).toHaveBeenCalledWith(
-				"統合データ収集開始",
-				expect.objectContaining({ eventId: "message-1", 週次フルスイープ: true }),
-			);
-			expect(collectWorkListingForProduction).toHaveBeenCalledTimes(1);
-			// catch-all（isInProgress=false / lastError の書き込み）には入らない
-			expect(updateMock).not.toHaveBeenCalledWith(
-				expect.objectContaining({ lastError: expect.any(String) }),
-			);
 		});
 	});
 });

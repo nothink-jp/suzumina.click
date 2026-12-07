@@ -12,15 +12,6 @@ vi.mock("../youtube/fetch-youtube-videos", () => ({
 	fetchYouTubeVideos: vi.fn(),
 }));
 
-vi.mock("../dlsite/fetch-dlsite-unified-data", () => ({
-	fetchDLsiteUnifiedData: vi.fn(),
-}));
-
-vi.mock("../supplement-notification", () => ({
-	supplementNotification: vi.fn(),
-	weeklyHealthReport: vi.fn(),
-}));
-
 vi.mock("@google-cloud/functions-framework", () => ({
 	cloudEvent: vi.fn(),
 	http: vi.fn(),

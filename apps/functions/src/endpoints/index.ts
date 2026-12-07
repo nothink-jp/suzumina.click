@@ -12,9 +12,6 @@ import * as functions from "@google-cloud/functions-framework";
 import * as logger from "../shared/logger";
 import { logRuntimeMemoryLimits } from "../shared/memory-diagnostics";
 import type { MessagePublishedData } from "../shared/pubsub-utils";
-// 各モジュールから関数をインポート（統合アーキテクチャ）
-import { checkDataIntegrity } from "./data-integrity/check-data-integrity";
-import { fetchDLsiteUnifiedData } from "./dlsite/fetch-dlsite-unified-data";
 import { fetchYouTubeVideos } from "./youtube/fetch-youtube-videos";
 
 /**
@@ -32,7 +29,7 @@ export function initializeApplication(): boolean {
 		// 注意: 個別モジュール固有の初期化は各モジュールで行う
 
 		// SPR-277: この時点で全モジュールの読み込みが済んでいる＝cold start のベースラインと
-		// V8 に見えている上限が確定している。3関数とも同じバンドルなのでここで一括して出す。
+		// V8 に見えている上限が確定している。
 		logRuntimeMemoryLimits();
 
 		// 初期化完了
@@ -46,10 +43,8 @@ export function initializeApplication(): boolean {
 initializeApplication();
 
 // GCFv2用のCloudEventハンドラーを登録（Pub/Subトリガー関数用）
-// 統合アーキテクチャによる Cloud Functions 登録
+// Functions として動くのは YouTube だけ。DLsite の取り込みと整合性チェックは Cloud Run Jobs（jobs/run-job.ts）で動く。
 functions.cloudEvent<MessagePublishedData>("fetchYouTubeVideos", fetchYouTubeVideos);
-functions.cloudEvent<MessagePublishedData>("fetchDLsiteUnifiedData", fetchDLsiteUnifiedData);
-functions.cloudEvent<unknown>("checkDataIntegrity", checkDataIntegrity);
 
 /**
  * プロセス終了処理

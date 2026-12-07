@@ -1,7 +1,7 @@
 # @suzumina.click/functions
 
-Cloud Functions（Gen2）。関数は `fetchYouTubeVideos` / `fetchDLsiteUnifiedData` / `checkDataIntegrity` の 3 つで、
-エントリは [src/endpoints/index.ts](src/endpoints/index.ts)。デプロイ設定（メモリ・timeout・トピック）の正本は
+Cloud Functions（Gen2）の関数は `fetchYouTubeVideos` だけで、エントリは [src/endpoints/index.ts](src/endpoints/index.ts)。
+DLsite の取り込みと整合性チェックは Cloud Run Jobs で動く（エントリは [src/jobs/main.ts](src/jobs/main.ts)）。デプロイ設定（メモリ・timeout・トピック）の正本は
 [deploy-functions.yml](../../.github/workflows/deploy-functions.yml)、手順は [deployment.md](../../docs/guides/deployment.md)。
 
 `build` は esbuild で `lib/` に bundle する（[scripts/build.mjs](scripts/build.mjs)）。`@suzumina.click/shared-types` は

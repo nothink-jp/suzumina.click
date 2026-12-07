@@ -3,7 +3,7 @@
  *
  * サイクル解決（継続 or 新規・due-set 計算・fast-lane 並べ替え）→ バッチループ →
  * 完了処理 → creator recompute drain の流れを組み立てる。
- * ハンドラ（fetch-dlsite-unified-data.ts）から `runUnifiedDataCollection` が呼ばれる。
+ * `runUnifiedDataCollectionWithReport`（fetch-dlsite-unified-data.ts）から `runUnifiedDataCollection` が呼ばれる。
  */
 
 import type { CollectionMetadata, WorkDocument } from "@suzumina.click/shared-types";
@@ -44,27 +44,23 @@ import {
 import {
 	BATCH_SIZE,
 	type BatchProcessingInfo,
-	FUNCTION_RUN_BUDGET,
+	JOB_RUN_BUDGET,
 	processBatch,
 	type RunBudget,
 	type UnifiedFetchResult,
 } from "./process-batch";
 
 /**
- * レート制限で run を中断したときの WARN に付ける `alert` キー（SPR-408）。
- * terraform/monitoring_dlsite.tf の log-based メトリクスのフィルタと一致させる。
- */
-const DLSITE_RATE_LIMITED_ALERT = "dlsite_rate_limited";
-
-/**
- * レート制限の待ち時間（SPR-417）。待つのは `RunBudget.waitOnRateLimit` の run（Cloud Run Jobs）だけ
+ * レート制限の待ち時間（SPR-417）
  *
  * - 既定: `Retry-After` が無いときの待ち時間。2026-11-13 の 429 は 300 秒のブロックだった（SPR-408）
  * - 下限: `Retry-After` は残り秒数なので、解除の直前だと数秒が返る。ブロックの状態は Cloudflare の中で
  *   揃っておらず、待ったあとの最初のリクエストがまたブロックされることがある（SPR-423）。短い待ちを
  *   繰り返して叩き続けないための下限
  * - 余裕: 解除の時刻ちょうどに送らないための上乗せ
- * - 回数の上限: 1 回の実行で待つ回数。30 秒の待ちが続いても、送るのは 2 リクエスト × 20 回で止まる
+ * - 回数の上限: 1 回の実行で待つ回数。30 秒の待ちが続いても、送るのは 2 リクエスト × 20 回で止まる。
+ *   **0 にすると待たずに打ち切る**（続きは次の run）。ブロックが長引いたときに止める手段として、アラートの
+ *   手順書（terraform/monitoring_dlsite.tf「費用の注意と、止め方」）がこの定数を指している。名前を変えたら手順書も直す
  */
 const DEFAULT_RATE_LIMIT_WAIT_SECONDS = 300;
 const MIN_RATE_LIMIT_WAIT_SECONDS = 30;
@@ -166,35 +162,23 @@ export async function computeDueWorkIds(
 /**
  * バッチを途中で打ち切ったことをログに残す
  *
- * - レート制限・待たない run（Functions）: `alert` キー付きの WARN（log-based メトリクスの契約＝
- *   terraform/monitoring_dlsite.tf）。文言とキーを変えない
- * - レート制限・待つ run（Cloud Run Jobs）: 残り時間が足りずに終えるのは平常なので INFO。`alert` は付けない
- * - 締め切り: 平常時の Functions の run（約445秒）では起きない。出ていれば API のタイムアウトが
- *   続いている（失敗率のアラートと合わせて見る）か、複数 run にまたがるサイクルの最後のバッチ
+ * - レート制限: ここに来るのは、待つ時間が残っていないときだけ。続きは次の run が取るので INFO
+ * - 締め切り: 平常の run（0:03 の回で約 36 分）では起きない。出ていれば API のタイムアウトが
+ *   続いている（失敗率のアラートと合わせて見る）
  */
 function logBatchInterruption(
 	interruption: NonNullable<UnifiedFetchResult["interruption"]>,
 	batchNumber: number,
 	totalBatches: number,
 	startTime: number,
-	budget: RunBudget,
 ): void {
 	const elapsedSeconds = Math.round((Date.now() - startTime) / 1000);
-	if (interruption.reason === "rate_limit" && budget.waitOnRateLimit) {
+	if (interruption.reason === "rate_limit") {
 		logger.info("DLsite レート制限: 待つ時間が残っていないため run を終了", {
 			batchNumber,
 			totalBatches,
 			retryAfterSeconds: interruption.retryAfterSeconds,
 			elapsedSeconds,
-		});
-		return;
-	}
-	if (interruption.reason === "rate_limit") {
-		logger.warn("DLsite レート制限により run を中断", {
-			alert: DLSITE_RATE_LIMITED_ALERT,
-			batchNumber,
-			totalBatches,
-			retryAfterSeconds: interruption.retryAfterSeconds,
 		});
 		return;
 	}
@@ -234,7 +218,7 @@ function resolveRateLimitWaitMs(
 /**
  * 1 バッチを処理する。レート制限を受けたら、予算が許す限り解除を待って、取れていない作品だけを取り直す
  *
- * 待つのは `budget.waitOnRateLimit` の run だけ。待たない run・待てない run は、`interruption` を付けて返す
+ * 待てない（回数の上限・残り時間が足りない）ときは、`interruption` を付けて返す
  * （呼び出し側が cursor を進めずに run を終える）。待ちの回数と時間は `waits` に足し込む（副作用）。
  *
  * 取り直すのを `skippedWorkIds` に絞るのは、ブロックが開いている時間（約 3 分＝SPR-423）を、取得済みの
@@ -266,7 +250,7 @@ async function processBatchWithRateLimitWaits(
 		};
 
 		const interruption = result.interruption;
-		if (interruption?.reason !== "rate_limit" || !budget.waitOnRateLimit) {
+		if (interruption?.reason !== "rate_limit") {
 			return merged;
 		}
 		const waitMs = resolveRateLimitWaitMs(interruption.retryAfterSeconds, waits, startTime, budget);
@@ -370,9 +354,9 @@ async function executeBatchLoop(
 
 		// 打ち切り（レート制限＝SPR-408 / 締め切り＝SPR-319）: このバッチは未完了。cursor を進めずに中断し、
 		// 次の run が同じバッチからやり直す（取れた分は保存済みで、再取得しても差分なしでスキップされる）。
-		// 待つ run（Cloud Run Jobs）がここに来るのは、待つ時間が残っていないときだけ。
+		// レート制限でここに来るのは、待つ時間が残っていないときだけ。
 		if (result.interruption) {
-			logBatchInterruption(result.interruption, i + 1, batches.length, startTime, budget);
+			logBatchInterruption(result.interruption, i + 1, batches.length, startTime);
 			stopReason = result.interruption.reason;
 
 			await updateUnifiedMetadata({
@@ -636,20 +620,19 @@ export async function resolveCycleInfo(
  * 統合データ収集処理の実行
  *
  * @param forceFullSweep SPR-229 Stage②: 週次フルスイープ実行時 true（ティア差分を無視して全件を対象にする）
- * @param budget この run の予算（SPR-417）。省略時は Functions の値（待たずに打ち切る）
  */
 export async function runUnifiedDataCollection(
 	forceFullSweep = false,
-	budget: RunBudget = FUNCTION_RUN_BUDGET,
 ): Promise<UnifiedFetchResult> {
+	const budget = JOB_RUN_BUDGET;
 	// SPR-225 Stage 0/P0: dlsite 同期 reads の内訳をこの run の分だけ計測する（挙動は変えない）。
 	resetDlsiteReadMetrics();
 	// SPR-225 Stage 1: 変更 creator の recompute キューを run 開始でクリアする。
 	resetCreatorRecomputeQueue();
 
 	// 実行時間の計測は run 起動時点から始める（SPR-318）。準備処理（メタデータ読み・
-	// 作品ID収集・既存作品の読み取り）に約45秒かかるため、準備完了後に測ると MAX_EXECUTION_TIME が
-	// そのまま関数 timeout との差になってくれない。
+	// 作品ID収集・既存作品の読み取り）に約45秒かかるため、準備完了後に測ると、予算（RunBudget）が
+	// そのままジョブの timeout との差になってくれない。
 	const startTime = Date.now();
 
 	try {

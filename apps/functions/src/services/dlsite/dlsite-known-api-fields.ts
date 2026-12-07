@@ -1,7 +1,7 @@
 /**
  * DLsite Individual Info API の既知トップレベルフィールド一覧（スキーマドリフト検知のベースライン）。
  *
- * SPR-140。本番 fetchDLsiteUnifiedData の経路でこの集合に無いフィールドが出現したら
+ * SPR-140。本番の取り込み（ジョブ `fetch-dlsite-unified-data`）の経路でこの集合に無いフィールドが出現したら
  * 「新フィールド（drift）」として WARN する。実行時に Zod スキーマ(DLsiteApiResponse.shape)とも
  * union するため、ここには観測実績のある全キー（未モデル分を含む）を列挙しておけばよい。
  *

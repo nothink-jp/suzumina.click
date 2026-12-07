@@ -30,52 +30,24 @@ import * as logger from "../../shared/logger";
 const MAX_CONCURRENT_API_REQUESTS = 2;
 const API_REQUEST_DELAY = 1650;
 export const BATCH_SIZE = 50; // 100 → 50に削減（エラー率低下とタイムアウト回避）
-// 実行時間制限（SPR-318）。関数の timeout は 540 秒（deploy-functions.yml が正本）で、
-// この 480 秒は **run 起動時点** からの経過で測る（準備処理＝作品ID収集・既存作品の読み取りで約45秒を含む）。
-// 旧 270 秒は準備処理の後にタイマーを開始していたため、起動から見ると約305秒でしか
-// break できず、当時の timeout 300 秒を構造的に超えていた。超過後もコンテナの JS は
-// 走り続けるがリクエスト外＝CPU が絞られ、平常 0.1〜0.4 秒で返る Individual Info API が
-// 15 秒のタイムアウトに掛かる（失敗率アラートの実発火要因）。
-// 残り 60 秒は「判定を通過した1バッチが走り切る」ぶんの余白（平常 約45秒/バッチ＝
-// 25サブバッチ × 応答 約0.15秒 + 間隔 24回 × 1.65秒 + 保存 約1秒）。
-const MAX_EXECUTION_TIME = 480000;
-// API 取得の締め切り（SPR-319）。run 起動時点から、この時刻を過ぎて終わりうる取得は始めない。
-// MAX_EXECUTION_TIME は「バッチを始める前」にしか見ないため、始めたバッチの中でタイムアウトと
-// リトライが続くと 540 秒を超えて走り続ける（1 run 225サブバッチのうち3〜4回で余白を使い切る）。
-// 締め切りはサブバッチごとに見る（判定は batchFetchIndividualInfo の deadlineAt）。
-// 540 秒との差の 20 秒は、取得後の処理（取れた分の保存・メタデータ更新・creator 集計）のぶん。
-// 新しいサブバッチを始めるのは、起動から約 472 秒まで（520 秒 − 1サブバッチの最悪 48 秒）。
-// 平常時の run（9バッチ）は約 445 秒で終わるので、この締め切りには掛からない。
-// 複数 run にまたがるサイクル（週次フルスイープなど）は 10 バッチ目が約 453〜498 秒に掛かるため、
-// 毎 run その途中で打ち切られ、次の run が同じバッチをやり直す（約20件の重複取得。取りこぼしは無い）。
-const API_FETCH_DEADLINE = 520000;
-
 /**
- * 1 回の実行の予算（SPR-417）。起動の経路（Functions / Cloud Run Jobs）で値が違う
+ * 1 回の実行の予算（SPR-417）
  *
- * 時間はどれも **run 起動時点** からの経過（ms）。
+ * 時間はどれも **run 起動時点** からの経過（ms）。準備（作品 ID の収集・既存作品の読み取りで約 45 秒）を含む。
+ * レート制限（429 / Retry-After つきの 404）を受けたら、`maxExecutionMs` までに取得へ戻れる限り、解除を待って同じ run で続ける。
  */
 export interface RunBudget {
 	/** これを過ぎたら、新しいバッチを始めない。レート制限の待ちも、これを越えるなら待たない */
 	maxExecutionMs: number;
 	/** API 取得の締め切り。これを過ぎて終わりうるサブバッチは始めない */
 	fetchDeadlineMs: number;
-	/** レート制限（429 / Retry-After つきの 404）を受けたとき、解除を待って同じ run で続けるか */
-	waitOnRateLimit: boolean;
 	/** 「実行中」の印（`CollectionMetadata.runLock`）の期限。実行環境の timeout に合わせる */
 	lockTtlMs: number;
 }
 
-/** Functions（timeout 540 秒）の予算。待たずに打ち切り、続きは次の run が取る */
-export const FUNCTION_RUN_BUDGET: RunBudget = {
-	maxExecutionMs: MAX_EXECUTION_TIME,
-	fetchDeadlineMs: API_FETCH_DEADLINE,
-	waitOnRateLimit: false,
-	lockTtlMs: 540_000,
-};
-
 /**
- * Cloud Run Jobs の予算。1 回の実行を 55 分以内で終える（定期の起動どうしを重ねない＝SPR-358）
+ * Cloud Run Jobs の予算（正本はここ 1 つ。Functions 用の予算は SPR-419 で削除した）。
+ * 1 回の実行を 55 分以内で終える（定期の起動どうしを重ねない＝SPR-358）
  *
  * - 54 分: 新しいバッチを始める最後の時刻（1 バッチは平常 約 45 秒）
  * - 55 分: 取得の締め切り
@@ -84,7 +56,6 @@ export const FUNCTION_RUN_BUDGET: RunBudget = {
 export const JOB_RUN_BUDGET: RunBudget = {
 	maxExecutionMs: 54 * 60_000,
 	fetchDeadlineMs: 55 * 60_000,
-	waitOnRateLimit: true,
 	lockTtlMs: 58 * 60_000,
 };
 
@@ -124,7 +95,7 @@ export interface BatchProcessingInfo {
 	workIds: string[];
 	startTime: Timestamp;
 	existingWorksMap?: Map<string, WorkDocument>;
-	/** API 取得の締め切り（epoch ms）。run 起動時刻 + `API_FETCH_DEADLINE`。省略時は時間で打ち切らない */
+	/** API 取得の締め切り（epoch ms）。run 起動時刻 + `RunBudget.fetchDeadlineMs`。省略時は時間で打ち切らない */
 	fetchDeadlineAt?: number;
 	/** SPR-229: 週次フルスイープ時、通常runならstableとしてスキップされていたはずの作品ID（取りこぼし検知用） */
 	wouldSkipStableIds?: Set<string>;

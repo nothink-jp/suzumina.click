@@ -43,16 +43,11 @@ describe("run-job", () => {
 		it("dlsite は通常の取り込みとして走らせ、起動元にジョブの情報を載せる", async () => {
 			await expect(runJob("dlsite")).resolves.toBe(true);
 
-			// mode は Scheduler が Functions へ渡しているペイロードと同じ文字列（開始ログの形を変えない）
-			// 印の持ち主は実行名。予算は Jobs 用（55 分・レート制限を待って続ける＝SPR-417）
+			// mode は Functions の頃のペイロードと同じ文字列（開始ログの形を変えない）。印の持ち主は実行名
 			expect(mockRunUnified).toHaveBeenCalledWith({
 				mode: "individual_info_api_unified",
 				trigger: { jobMode: "dlsite", job: "test-job", execution: "test-job-xyz" },
 				runId: "test-job-xyz",
-				budget: expect.objectContaining({
-					waitOnRateLimit: true,
-					fetchDeadlineMs: 55 * 60_000,
-				}),
 			});
 			expect(mockRunIntegrity).not.toHaveBeenCalled();
 		});
