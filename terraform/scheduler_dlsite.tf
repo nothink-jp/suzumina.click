@@ -39,11 +39,11 @@ locals {
 #   ブロックが再発しても、起動を増やして当てにいく方法には戻さない。
 # - 2026-11-29: 1 時間おき → 3 時間おき（SPR-418）。
 #
-# リソース名とスケジューラの名前に hourly が残っているのは、改名すると作り直しになるため（中身は 3 時間おき）。
-resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_hourly" {
+# - 2026-12-07: スケジューラの名前を fetch-dlsite-individual-api-hourly から変えた（作り直し）。名前に間隔を入れない。
+resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_regular" {
   project = var.gcp_project_id
   region  = var.region
-  name    = "fetch-dlsite-individual-api-hourly" # 名前は互換性のため変更しない
+  name    = "fetch-dlsite-individual-api-regular"
 
   description = "DLsite の取り込み（3時間おき・0時3分から）"
   schedule    = "3 */3 * * *" # 0:03, 3:03, 6:03 ... 21:03
@@ -57,7 +57,7 @@ resource "google_cloud_scheduler_job" "fetch_dlsite_individual_api_hourly" {
     http_method = "POST"
     body        = base64encode("{}")
     headers     = { "Content-Type" = "application/json" }
-    uri         = local.dlsite_job_run_uris["hourly"]
+    uri         = local.dlsite_job_run_uris["regular"]
 
     oauth_token {
       service_account_email = google_service_account.fetch_dlsite_individual_api_sa.email

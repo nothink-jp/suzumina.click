@@ -62,8 +62,9 @@ resource "google_project_iam_member" "cloud_functions_deployer_log_writer" {
 }
 
 # actAs は実際に使う SA にだけ付ける（SPR-344）。project 単位だと terraform-apply-sa を含む全 SA に actAs できた。
-# 対象は deploy-functions.yml で指定する SA: 各関数の runtime SA（--service-account・Eventarc trigger SA も兼ねる）と
-# ビルド SA（--build-service-account）。どちらかを足したらここにも足す。以前は既定のビルド SA である compute default SA
+# 対象は deploy-functions.yml が使う SA: 関数の runtime SA（--service-account・Eventarc trigger SA も兼ねる）、
+# ジョブの実行 SA（ジョブのイメージを差し替えるときに要る＝job_dlsite.tf / job_data_integrity.tf）、
+# ビルド SA（--build-service-account）。どれかを足したらここにも足す。以前は既定のビルド SA である compute default SA
 # にも actAs していたが、ビルドを functions_build_sa に分けて外した（SPR-373）。
 locals {
   cloud_functions_deployer_act_as_sas = {
