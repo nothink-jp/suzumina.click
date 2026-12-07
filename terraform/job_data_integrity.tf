@@ -99,8 +99,8 @@ resource "google_cloud_run_v2_job_iam_member" "data_integrity_deployer_developer
 }
 
 # スケジューラがジョブを起動するための権限（run.jobs.run）。ジョブ単位で付ける。
-# 呼ぶ主体はジョブの実行 SA。この SA は Eventarc 用に project 単位の run.invoker も持っている
-# （function_data_integrity_check.tf の data_integrity_check_run_invoker）。そちらは旧 Functions の撤去（SPR-419）で外す。
+# 呼ぶ主体はジョブの実行 SA。この SA が持つ run.invoker は、このジョブ単位の付与だけ
+# （project 単位の付与は、旧 Functions の撤去＝SPR-419 で外した）。
 resource "google_cloud_run_v2_job_iam_member" "data_integrity_scheduler_invoker" {
   project  = var.gcp_project_id
   location = google_cloud_run_v2_job.data_integrity.location

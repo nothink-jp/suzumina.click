@@ -592,15 +592,6 @@ resource "google_project_iam_member" "fetch_dlsite_individual_api_log_writer" {
   depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
 }
 
-# 関数のサービスアカウントにRun Invokerロールを付与
-resource "google_project_iam_member" "fetch_dlsite_individual_api_run_invoker" {
-  project = var.gcp_project_id
-  role    = "roles/run.invoker"
-  member  = "serviceAccount:${google_service_account.fetch_dlsite_individual_api_sa.email}"
-
-  depends_on = [google_service_account.fetch_dlsite_individual_api_sa]
-}
-
 
 # ------------------------------------------------------------------------------
 # サービス間の相互作用のためのIAMバインディング（スケジューラー -> Pub/Sub -> 関数）
