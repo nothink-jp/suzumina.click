@@ -16,7 +16,7 @@ const INDIVIDUAL_INFO_API_BASE_URL = "https://www.dlsite.com/maniax/api/=/produc
 // タイムアウトを 30 秒から詰めているのは、リトライ1回分を足しても1作品あたりの
 // 最悪待ち時間（15s + backoff 1s + 15s = 31s）が従来の 30s から増えないようにするため。
 // サブバッチを直列に回すので、1作品の最悪値がそのまま run の実行時間に効く
-// （並列数・間隔・実行時間制限の正本は endpoints/dlsite/process-batch.ts）。
+// （並列数・間隔・実行時間制限の正本は jobs/dlsite/process-batch.ts）。
 // 実測レイテンシは 0.08〜0.37 秒（2026-08-22・タイムアウトした作品で計測）＝15 秒でも 40 倍以上の余裕がある。
 const REQUEST_TIMEOUT_MS = 15000;
 

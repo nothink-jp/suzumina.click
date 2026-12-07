@@ -127,7 +127,7 @@ PR は「やり直しが効くか」で自己マージ可否を分ける。AI �
   MCP が未接続なら起票せず、内容を提示して人に渡す（`gh issue create` に流れない）
 - **構成**: pnpm monorepo — `apps/web`, `apps/functions`, `packages/shared-types`, `packages/ui`, `packages/typescript-config`
   （`apps/admin` は廃止。`/admin` 画面・admin/moderator ロールも SPR-164 で撤去＝ユーザーは認証/isActive のみで区別）
-- **技術スタック**: Next.js App Router + TypeScript + Tailwind CSS ／ Cloud Functions + Firestore ／
+- **技術スタック**: Next.js App Router + TypeScript + Tailwind CSS ／ Cloud Functions（YouTube）+ Cloud Run Jobs（DLsite・整合性チェック）+ Firestore ／
   better-auth + Discord OAuth ／ Terraform + GCP
   - **バージョンの正は各 `package.json`**（このファイルや docs に版数を固定しない＝軸1の版ズレ防止）
 - **Firestore コレクション**: DLsite 作品は **`works`**（命名の正本。旧称や別名で参照しない。

@@ -267,7 +267,7 @@ resource "google_monitoring_alert_policy" "dlsite_function_failure" {
 # ログベースメトリクス - バッチ全滅（Individual Info API 全面停止の兆候）
 # per-work の一時エラーは dlsite_error_count から除外しているため、「全 work が取得失敗する
 # 全面停止」はこのメトリクスが検知の正本（役割分担・SPR-234）。バッチ内 50件全てが失敗すると
-# processBatch が「バッチ N: APIレスポンスなし」を WARN 出力する（endpoints/dlsite/process-batch.ts）。
+# processBatch が「バッチ N: APIレスポンスなし」を WARN 出力する（jobs/dlsite/process-batch.ts）。
 # 平常時は発生しない（過去30日で0件・2026-07-04 実測）ため閾値は >0 でノイズにならない。
 resource "google_logging_metric" "dlsite_api_batch_all_failed" {
   name    = "dlsite_api_batch_all_failed"
@@ -537,7 +537,7 @@ resource "google_monitoring_alert_policy" "dlsite_api_failure_rate_high" {
 
 # ログベースメトリクス - 取得の進捗（SPR-417）
 # 1 回の run の終わりに出る「DLsite run の集計」のうち、1 件以上取得できた run を数える
-# （endpoints/dlsite/run-unified-data-collection.ts の worksFetched＝API から取得できた件数）。
+# （jobs/dlsite/run-unified-data-collection.ts の worksFetched＝API から取得できた件数）。
 # apiCalls（試した件数）で絞らないのは、全件が失敗した run でも 0 より大きくなるため。worksUpdated（差分が
 # あった件数）で絞らないのは、平常でも 0 になりうるため。
 # ジョブはレート制限を待って続けるので、「ブロックされた」こと自体は異常ではない。異常なのは
@@ -645,7 +645,7 @@ resource "google_monitoring_alert_policy" "dlsite_fetch_stalled" {
        週次フルスイープ（土曜 4:15）は別のスケジューラなので、これだけでは止まらない。土曜をまたいで
        完全に止めるなら、fetch-dlsite-individual-api-weekly-full-sweep も pause する。
     2. 待たずに打ち切る動きに変える（取り込みは続ける）:
-       apps/functions/src/endpoints/dlsite/run-unified-data-collection.ts の
+       apps/functions/src/jobs/dlsite/run-unified-data-collection.ts の
        MAX_RATE_LIMIT_WAITS_PER_RUN を 0 にしてデプロイする。コードの変更なので、PR が要る。
 
     旧 Functions へ戻す手段は無い（関数は SPR-419 で撤去した）。

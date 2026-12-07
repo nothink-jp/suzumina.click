@@ -18,7 +18,7 @@ inline されるので devDependencies に置いている。
 | script | 用途 | 本番への書き込み |
 | --- | --- | --- |
 | `seed:dump` / `seed:load` | Emulator 用フィクスチャの再取得 / 投入（root の `pnpm seed:dump` / `pnpm seed` から呼ぶ。CLAUDE.md §2） | なし（`seed:load` は Emulator 固定） |
-| `check:integrity` | `checkDataIntegrity` を手動実行。`-- --dry-run` で検出のみ | **あり**（既定） |
+| `check:integrity` | 整合性チェック（`runIntegrityCheck`）を手動実行。`-- --dry-run` で検出のみ | **あり**（既定） |
 | `check:region-equivalence` | ローカル（日本）scrape と本番 `works` の突合（region 制限の取りこぼし観測） | なし |
 | `tools:capture` | 日本 IP から DLsite API を叩く dry-run + raw 捕捉（スキーマ drift・地域制限の観測）。実 API なので `-- --limit 20` 等で絞る | なし |
 | `metrics` | 成功指標レポート（SPR-298）を Markdown で標準出力 | なし |

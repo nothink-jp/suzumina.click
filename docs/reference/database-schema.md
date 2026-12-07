@@ -23,7 +23,7 @@
 | `ba_user` / `ba_session` / `ba_account` | better-auth の認証データ（認証の正本） | better-auth 採番 | 書き込み元 [firestore-adapter.ts](../../apps/web/src/lib/better-auth/firestore-adapter.ts)（better-auth 標準モデル・prefix `ba_`） | better-auth |
 | `playCountDedup` | 再生数の重複計上抑止（同じ IP × ボタンは窓 `PLAY_COUNT_DEDUP_WINDOW_MS` の間 1 回。`expiresAt` で TTL 削除） | HMAC(IP, ボタン ID)（生の IP は保存しない） | 書き込み元 [play-count-dedup.ts](../../apps/web/src/lib/play-count-dedup.ts) | Server Actions（匿名可） |
 | `youtubeMetadata` | YouTube 取得処理のメタデータ | `fetch_metadata` | 書き込み元 [fetch-metadata.ts](../../apps/functions/src/endpoints/youtube/fetch-metadata.ts)（`FetchMetadata`） | Cloud Functions |
-| `dlsiteMetadata` | DLsite 収集・整合性チェックのメタデータ | `unified_data_collection_metadata` / `dataIntegrityCheck` | 書き込み元 Cloud Function（[dlsite](../../apps/functions/src/endpoints/dlsite/collection-metadata.ts) / [integrity](../../apps/functions/src/endpoints/data-integrity/run-integrity-check.ts)） | Cloud Functions |
+| `dlsiteMetadata` | DLsite 収集・整合性チェックのメタデータ | `unified_data_collection_metadata` / `dataIntegrityCheck` | 書き込み元 Cloud Run ジョブ（[dlsite](../../apps/functions/src/jobs/dlsite/collection-metadata.ts) / [integrity](../../apps/functions/src/jobs/data-integrity/run-integrity-check.ts)） | Cloud Functions |
 | `dlsite_failed_works` | Individual Info API で取得に失敗した作品の追跡（失敗回数・理由） | 作品 ID | 書き込み元 [failure-tracker.ts](../../apps/functions/src/services/dlsite/failure-tracker.ts) | Cloud Functions |
 
 > **クリエイター ⇔ 作品の関連はルートコレクションではない**: 旧記載の `creatorWorkMappings` は存在せず、実体は `creators/{creatorId}/works` サブコレクション（下表）。
@@ -39,7 +39,7 @@
 | `users/{userId}/buttonDrafts` | 音声ボタンの下書き（配信中マーク。SPR-146） | 自動生成 ID | [audio-button-draft.ts](../../packages/shared-types/src/types/audio-button-draft.ts) `AudioButtonDraftDocument`（書き込み元 [button-drafts.ts](../../apps/web/src/actions/button-drafts.ts)） |
 | `users/{userId}/top10` | 10 選ランキング | `ranking` | [work-evaluation.ts](../../packages/shared-types/src/entities/work-evaluation.ts) `UserTop10List` |
 | `works/{workId}/priceHistory` | 価格履歴（全履歴・多通貨） | `YYYY-MM-DD` | [price-history.ts](../../packages/shared-types/src/utilities/price-history.ts) `PriceHistoryDocument` |
-| `dlsiteMetadata/dataIntegrityCheck/history` | 整合性チェック実行履歴（最大 10 件） | 実行日時 ISO | 書き込み元 [Cloud Function](../../apps/functions/src/endpoints/data-integrity/run-integrity-check.ts) |
+| `dlsiteMetadata/dataIntegrityCheck/history` | 整合性チェック実行履歴（最大 10 件） | 実行日時 ISO | 書き込み元 [Cloud Function](../../apps/functions/src/jobs/data-integrity/run-integrity-check.ts) |
 
 > **削除済み**: `dlsite_timeseries_raw` / `dlsite_timeseries_daily`（統合アーキテクチャへ移行。価格履歴の後継は
 > `works/{workId}/priceHistory`）。`favorites` は最小スキーマ（`audioButtonId` + `addedAt`）で、表示時に `audioButtons` を都度 join する。
@@ -73,8 +73,8 @@ cron の正本は Terraform の Cloud Scheduler（[`scheduler.tf`](../../terrafo
 [`function_data_integrity_check.tf`](../../terraform/function_data_integrity_check.tf)）。
 
 - `30 * * * *` → [`fetchYouTubeVideos`](../../apps/functions/src/endpoints/youtube/fetch-youtube-videos.ts) → `videos` / `youtubeMetadata`
-- `3 */3 * * *`（3 時間おき・0:03 から）→ Cloud Run ジョブ `fetch-dlsite-unified-data`（[`jobs/run-job.ts`](../../apps/functions/src/jobs/run-job.ts) → [`runUnifiedDataCollection`](../../apps/functions/src/endpoints/dlsite/run-unified-data-collection.ts)）→ `works` / `circles` / `creators`（+ `creators/{id}/works`） / `works/{workId}/priceHistory` / `dlsiteMetadata`
-- `0 5 * * 0`（日曜 5:00 JST）→ Cloud Run ジョブ `check-data-integrity`（[`jobs/run-job.ts`](../../apps/functions/src/jobs/run-job.ts) → [`runIntegrityCheck`](../../apps/functions/src/endpoints/data-integrity/run-integrity-check.ts)。整合性 cron＝`checkDataIntegrity`）→ `dlsiteMetadata/dataIntegrityCheck`（+ `history`）
+- `3 */3 * * *`（3 時間おき・0:03 から）→ Cloud Run ジョブ `fetch-dlsite-unified-data`（[`jobs/run-job.ts`](../../apps/functions/src/jobs/run-job.ts) → [`runUnifiedDataCollection`](../../apps/functions/src/jobs/dlsite/run-unified-data-collection.ts)）→ `works` / `circles` / `creators`（+ `creators/{id}/works`） / `works/{workId}/priceHistory` / `dlsiteMetadata`
+- `0 5 * * 0`（日曜 5:00 JST）→ Cloud Run ジョブ `check-data-integrity`（[`jobs/run-job.ts`](../../apps/functions/src/jobs/run-job.ts) → [`runIntegrityCheck`](../../apps/functions/src/jobs/data-integrity/run-integrity-check.ts)。整合性 cron＝`checkDataIntegrity`）→ `dlsiteMetadata/dataIntegrityCheck`（+ `history`）
   - Circle workIds / 孤立 Creator マッピング / Work-Circle 整合を**事後修復**。
     非正規化を増やすとこの cron の負債が増える（CLAUDE.md 軸1）。
 - 書き込みは Firestore の 500 件バッチ制限に従いチャンク分割する。

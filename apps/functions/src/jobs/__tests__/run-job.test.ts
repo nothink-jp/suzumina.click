@@ -7,12 +7,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockRunUnified = vi.fn();
 const mockRunIntegrity = vi.fn();
 
-vi.mock("../../endpoints/dlsite/fetch-dlsite-unified-data", () => ({
+vi.mock("../dlsite/fetch-dlsite-unified-data", () => ({
 	WEEKLY_FULL_SWEEP_MODE: "weekly_full_sweep",
 	runUnifiedDataCollectionWithReport: (...args: unknown[]) => mockRunUnified(...args),
 }));
 
-vi.mock("../../endpoints/data-integrity/check-data-integrity", () => ({
+vi.mock("../data-integrity/check-data-integrity", () => ({
 	runIntegrityCheckWithReport: (...args: unknown[]) => mockRunIntegrity(...args),
 }));
 

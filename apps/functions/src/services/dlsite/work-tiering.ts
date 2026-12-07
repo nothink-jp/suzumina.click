@@ -15,7 +15,7 @@
  *
  * ティア判定は既に取得済みの existingWorksMap のみを見て行い、追加の Firestore 読み取りは発生しない。
  * stable の「1 日 1 回」は、当日分 priceHistory の有無で決める（この読み取りは呼び出し側が
- * あらかじめバルク確認した結果を Set として受け取る。cf. endpoints/dlsite/run-unified-data-collection.ts）。
+ * あらかじめバルク確認した結果を Set として受け取る。cf. jobs/dlsite/run-unified-data-collection.ts）。
  */
 
 import type { WorkDocument } from "@suzumina.click/shared-types";
@@ -96,7 +96,7 @@ export function classifyWorkTiers(
 /**
  * stable候補（= new/volatile以外）の作品IDを抽出する
  *
- * 呼び出し側（endpoints/dlsite/run-unified-data-collection.ts）はこの結果に対してのみ
+ * 呼び出し側（jobs/dlsite/run-unified-data-collection.ts）はこの結果に対してのみ
  * `priceHistory/{today}` の存在確認をバルクで行う（stable候補以外は対象外にすることで
  * 無駄な読み取りを避ける）。
  *

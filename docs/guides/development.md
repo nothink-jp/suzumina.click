@@ -152,7 +152,8 @@ doc に写せば追加・削除・リネームのたびに必ず drift する（
 - そのコンポーネント専用のフックは隣に置く（例: `components/audio-button-detail/use-audio-button-hero-state.ts`）
 - **バレルエクスポート（`index.ts`）は新規に作らない**。import は `@/components/<domain>/<file>` と
   ファイルを直接指す（既存の `index.ts` は少数の例外）。バレルは「どのファイル由来か」を読み手から隠す
-- `apps/functions/src/` は `endpoints/`（Cloud Functions 入口・[ADR-013](../decisions/architecture/ADR-013-cloud-functions-endpoint-architecture.md)）・
+- `apps/functions/src/` は `endpoints/`（Cloud Functions の入口＝YouTube・[ADR-013](../decisions/architecture/ADR-013-cloud-functions-endpoint-architecture.md)）・
+  `jobs/`（Cloud Run Jobs の入口と本体＝DLsite の取り込み・整合性チェック）・
   `services/`（ドメインロジック）・`infrastructure/`・`shared/`・`tools/`（ローカル Firestore シード等）で切る
 - デザイントークンの正本は `packages/ui/src/styles/globals.css`。Storybook 上の説明は
   `packages/ui/src/components/design-tokens/*.mdx`（トークン変更時は併せて更新）

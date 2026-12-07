@@ -34,7 +34,8 @@ DLsite の取り込みは Cloud Run Jobs なので、`resource.type="cloud_run_j
 - **予算アラートは「使い切ってから」しか鳴らない**。SPR-311 では月額予算 ¥3,000 を Firestore read 単独で使い切り、
   検知できたのは予算 100% 到達メール（月の 18 日目）だった。read 量そのものを見るアラートが無かったのが問題で、
   `monitoring_firestore_reads.tf` がそれを塞ぐ（実データでは予算メールより 3 日早く発火）。予算本体は GCP Billing 側で、terraform 管理外。
-- **DLsite のタイムアウトは延ばさず、バッチ側を直す（SPR-318）**。関数 timeout は 540s（deploy-functions.yml が正本）、
-  アプリは [process-batch.ts](../../apps/functions/src/endpoints/dlsite/process-batch.ts) の `MAX_EXECUTION_TIME`（480s・run 起動時点基準）で打ち切る。
-  上限を超えた後もコンテナの JS は走り続けるが、リクエスト外＝CPU が絞られ、平常 0.1〜0.4 秒で返る Individual Info API が
-  15 秒タイムアウトを連発する（失敗率アラートの実発火要因だった）。超過が続くなら timeout ではなくバッチサイズ・並列度を見直す。
+- **DLsite のタイムアウトは延ばさず、バッチ側を直す（SPR-318）**。ジョブのタスク timeout は 58 分（[job_dlsite.tf](../../terraform/job_dlsite.tf) が正本）、
+  アプリは [process-batch.ts](../../apps/functions/src/jobs/dlsite/process-batch.ts) の `JOB_RUN_BUDGET`（run 起動時点基準）で、それより手前で打ち切る。
+  Functions（timeout 540s）で動いていたころは、上限を超えた後もコンテナの JS が走り続け、リクエスト外＝CPU が絞られて、
+  平常 0.1〜0.4 秒で返る Individual Info API が 15 秒タイムアウトを連発した（失敗率アラートの実発火要因だった）。
+  予算に収まらなくなったら、timeout ではなくバッチサイズ・並列度・取得の対象を見直す。

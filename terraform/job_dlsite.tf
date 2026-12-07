@@ -58,7 +58,7 @@ resource "google_cloud_run_v2_job" "dlsite" {
     template {
       service_account = google_service_account.fetch_dlsite_individual_api_sa.email
 
-      # 58 分。アプリ側の「実行中」の印の期限（apps/functions/src/endpoints/dlsite/process-batch.ts の
+      # 58 分。アプリ側の「実行中」の印の期限（apps/functions/src/jobs/dlsite/process-batch.ts の
       # JOB_RUN_BUDGET.lockTtlMs）と **同じ値にする**。こちらを長くすると、走っている途中で印の期限が切れ、
       # 次の起動と重なりうる。アプリは 55 分で取得を締め切る（同 fetchDeadlineMs）ので、
       # 平常はこの timeout に当たらない。

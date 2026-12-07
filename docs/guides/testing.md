@@ -29,7 +29,7 @@
 
 [`scripts/test-functions-integration.sh`](../../scripts/test-functions-integration.sh) が**専用ポート 8765** で
 使い捨て Emulator を起動し、`RUN_INTEGRATION_TESTS=true` を立てて
-[check-data-integrity.integration.test.ts](../../apps/functions/src/endpoints/data-integrity/__tests__/check-data-integrity.integration.test.ts)
+[check-data-integrity.integration.test.ts](../../apps/functions/src/jobs/data-integrity/__tests__/check-data-integrity.integration.test.ts)
 を実行する（既知の壊れデータを注入 → `runIntegrityCheck` → 検出・修正件数と修復後の実体を assert）。
 
 - モックでは検証できない集計ロジックの正しさを見るのが目的（SPR-138）

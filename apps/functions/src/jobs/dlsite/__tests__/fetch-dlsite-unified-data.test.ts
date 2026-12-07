@@ -509,7 +509,7 @@ describe("runUnifiedDataCollectionWithReport（入口から本体まで）", () 
 			expect(processBatchUnifiedDLsiteData).not.toHaveBeenCalled();
 			expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("APIレスポンスなし"));
 			expect(logger.info).toHaveBeenCalledWith(
-				"DLsite レート制限: 待つ時間が残っていないため run を終了",
+				"DLsite レート制限: 待てないため run を終了（回数の上限か残り時間）",
 				expect.objectContaining({ batchNumber: 1, retryAfterSeconds: 3600 }),
 			);
 			// 次の run が同じバッチからやり直す
@@ -782,7 +782,7 @@ describe("runUnifiedDataCollectionWithReport（入口から本体まで）", () 
 
 			expect(batchFetchIndividualInfo).toHaveBeenCalledTimes(2);
 			expect(logger.info).toHaveBeenCalledWith(
-				"DLsite レート制限: 待つ時間が残っていないため run を終了",
+				"DLsite レート制限: 待てないため run を終了（回数の上限か残り時間）",
 				expect.objectContaining({ batchNumber: 1, retryAfterSeconds: 1800 }),
 			);
 			expect(updateMock).toHaveBeenCalledWith(
