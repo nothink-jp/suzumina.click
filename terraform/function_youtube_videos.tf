@@ -5,7 +5,7 @@
 #
 # ADR-009: 関数本体（spec/source/runtime/env）は GitHub Actions が正本（deploy-functions.yml）。
 # Terraform は SA / Pub/Sub / Scheduler / IAM の土台のみを管理し、
-# google_cloudfunctions2_function リソースは持たない（checkDataIntegrity 方式に統一）。
+# google_cloudfunctions2_function リソースは持たない。
 # これにより live(540s/3) ↔ config(120s/1) の二重管理 drift を解消する（SPR-92）。
 # ==============================================================================
 
@@ -50,7 +50,7 @@ resource "google_secret_manager_secret_iam_member" "youtube_video_secret_accesso
 }
 
 # Cloud Function のリソース情報を出力
-# 関数は GitHub Actions でデプロイされるため、名前のみ出力（checkDataIntegrity 方式）
+# 関数は GitHub Actions でデプロイされるため、名前のみ出力
 output "fetch_youtube_videos_function_info" {
   value = {
     name = local.youtube_function_name
