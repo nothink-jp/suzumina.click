@@ -35,7 +35,7 @@
 	"dependencies": {
 		"@google-cloud/firestore": "^9.4.1",
 		"@google-cloud/functions-framework": "^5.0.5",
-		"@googleapis/youtube": "^40.1.1"
+		"@googleapis/youtube": "^42.0.0"
 	},
 	"devDependencies": {
 		"@suzumina.click/shared-types": "workspace:*",
