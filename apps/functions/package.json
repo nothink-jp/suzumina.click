@@ -40,7 +40,7 @@
 	"devDependencies": {
 		"@suzumina.click/shared-types": "workspace:*",
 		"@suzumina.click/typescript-config": "workspace:*",
-		"@types/node": "^26.6.11",
+		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^5.1.2",
 		"dotenv-cli": "^11.1.0",
 		"esbuild": "^0.28.2",
