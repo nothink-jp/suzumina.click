@@ -79,12 +79,12 @@ jobs:
       - name: Install Playwright (chromium)
         run: pnpm --filter @suzumina.click/web exec playwright install chromium
 
-      # Firestore Emulator は Java 21+ を要求する（runner 既定の PATH の java は古い）
-      - name: Setup Java 21 (Firestore Emulator requirement)
+      # Firestore Emulator は Java 25+ を要求する（runner 既定の PATH の java は古い）
+      - name: Setup Java 25 (Firestore Emulator requirement)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       # Emulator は runner 既存の apt 管理 gcloud では components install できないため、
       # action 管理の SDK に component を同梱して導入する（認証は不要。Emulator のみ使用）

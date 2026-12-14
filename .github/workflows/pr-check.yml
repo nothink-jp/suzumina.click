@@ -247,12 +247,12 @@ jobs:
       - name: Setup pnpm & install
         uses: ./.github/actions/setup-pnpm
 
-      # gcloud 版 Firestore Emulator は JVM 上で動くため Java が必要（firebase CLI は使わない）
+      # gcloud 版 Firestore Emulator は JVM 上で動くため Java 25+ が必要（firebase CLI は使わない）
       - name: Setup Java (Firestore Emulator 用)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       # 認証不要（Emulator はローカル完結）。install_components で
       # component-manager 有効な gcloud を action 側に用意させ、apt 管理 gcloud の
