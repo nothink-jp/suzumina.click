@@ -15,13 +15,7 @@ export type LiveBroadcastContent = "none" | "live" | "upcoming";
  * （possibly_live = 予定時刻を過ぎて 24 時間以内・最後の取得時点では未開始）。
  */
 export type VideoType =
-	| "normal"
-	| "archived"
-	| "premiere"
-	| "live"
-	| "upcoming"
-	| "possibly_live"
-	| "short";
+	"normal" | "archived" | "premiere" | "live" | "upcoming" | "possibly_live" | "short";
 
 /**
  * Firestore server video data type

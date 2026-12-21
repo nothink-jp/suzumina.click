@@ -15,8 +15,7 @@ const DEFAULT_MODEL = "gemini-3-flash-preview";
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export type GenerateClipContentResult =
-	| { success: true; text: string }
-	| { success: false; error: string };
+	{ success: true; text: string } | { success: false; error: string };
 
 export interface GenerateClipContentInput {
 	videoId: string;
