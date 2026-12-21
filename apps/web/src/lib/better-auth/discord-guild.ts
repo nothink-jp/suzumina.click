@@ -15,8 +15,7 @@ export function extractAvatarHash(imageUrl: string | null | undefined): string |
  * `status` は HTTP 応答があった失敗（401=トークン無効 / 429・5xx=一時障害）、`error` は通信・パースの例外。
  */
 export type GuildMembershipFetchResult =
-	| { ok: true; membership: GuildMembership }
-	| { ok: false; status?: number; error?: unknown };
+	{ ok: true; membership: GuildMembership } | { ok: false; status?: number; error?: unknown };
 
 /**
  * Discord API でユーザーの Guild メンバーシップを取得。

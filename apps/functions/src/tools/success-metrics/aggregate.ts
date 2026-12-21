@@ -126,8 +126,7 @@ export function parseTimestamp(value: unknown): Date | null {
 
 /** audioButtons ドキュメントの正規化結果。失敗は理由つきで返し、レポートに件数を出す */
 export type ButtonRecordResult =
-	| { ok: true; record: ButtonRecord }
-	| { ok: false; reason: "createdAt" | "creatorId" };
+	{ ok: true; record: ButtonRecord } | { ok: false; reason: "createdAt" | "creatorId" };
 
 function firstNonEmptyString(...values: unknown[]): string | null {
 	for (const value of values) {

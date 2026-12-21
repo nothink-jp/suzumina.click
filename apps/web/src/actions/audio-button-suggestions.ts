@@ -27,8 +27,7 @@ export interface GenerateSuggestionsInput {
 }
 
 export type GenerateSuggestionsResult =
-	| { success: true; data: AudioButtonSuggestion }
-	| { success: false; error: string };
+	{ success: true; data: AudioButtonSuggestion } | { success: false; error: string };
 
 /**
  * 選択区間の発話から buttonText・タグ候補を生成する（SPR-148 Phase 1）。

@@ -18,12 +18,10 @@ const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const MARKED_AT_TOLERANCE_MS = 24 * 60 * 60 * 1000;
 
 export type CreateButtonDraftResult =
-	| { success: true; data: AudioButtonDraft }
-	| { success: false; error: string };
+	{ success: true; data: AudioButtonDraft } | { success: false; error: string };
 
 export type ListButtonDraftsResult =
-	| { success: true; data: AudioButtonDraft[] }
-	| { success: false; error: string };
+	{ success: true; data: AudioButtonDraft[] } | { success: false; error: string };
 
 export interface DeleteButtonDraftResult {
 	success: boolean;
