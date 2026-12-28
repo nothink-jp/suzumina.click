@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | web（Cloud Run `suzumina-click-web`） | [deploy-web.yml](../../.github/workflows/deploy-web.yml) | main push（`apps/web` / `packages/shared-types` / `packages/ui` / 自 workflow の変更時）+ `workflow_dispatch` |
 | functions（Cloud Functions v2） | [deploy-functions.yml](../../.github/workflows/deploy-functions.yml) | main push（`apps/functions` / `packages/shared-types` / 自 workflow の変更時）+ `workflow_dispatch` |
-| インフラ | [terraform.yml](../../.github/workflows/terraform.yml)（背景は [ADR-010](../decisions/infrastructure/ADR-010-terraform-ci-plan-apply.md)） | PR で plan のみ → main マージで plan → Environment(production) 承認 → 暗号化した保存 plan を apply |
+| インフラ | [terraform.yml](../../.github/workflows/terraform.yml)（背景は [ADR-010](../decisions/infrastructure/ADR-010-terraform-ci-plan-apply.md)） | PR で plan のみ → main マージで（実行中のデプロイの完了を待って）plan → Environment(production) 承認 →（plan 後にデプロイがあれば中止） 暗号化した保存 plan を apply |
 
 - いずれも `if: github.ref == 'refs/heads/main'` で main 以外は弾く。main は ruleset で PR 必須のため、
   デプロイ前の再検査は持たない（main に届くコードは pr-check 済み）。
