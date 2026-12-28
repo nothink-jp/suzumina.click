@@ -55,7 +55,13 @@ jobs:
   plan:
     name: terraform plan (production)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # デプロイ待ち（最長 40 分）+ plan 本体
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      id-token: write
+      # デプロイ待ちのステップが workflow run の一覧を読む
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,6 +83,35 @@ jobs:
 
       - name: Select production workspace
         run: terraform workspace select production
+
+      # image は plan 時に稼働中の値を読んで踏襲する（cloud_run.tf / job_dlsite.tf の data source）。デプロイ中に plan すると
+      # 1 つ前の image を読み、承認した時点で本番を巻き戻す plan になる。同じ push で走るデプロイの完了を待ってから plan する。
+      # concurrency の共有では待たせない（承認待ちの間、デプロイまで止まるため）。
+      - name: Wait for running deploys
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deadline=$((SECONDS + 2400))
+          while :; do
+            running=0
+            for workflow in deploy-web.yml deploy-functions.yml; do
+              # 読めないときは「実行中」として扱う（完了を確認できないまま plan しない）
+              count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?branch=main&per_page=20" \
+                --jq '[.workflow_runs[] | select(.status != "completed")] | length') || count=1
+              running=$((running + count))
+            done
+            if [ "$running" -eq 0 ]; then
+              echo "実行中のデプロイはありません"
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::デプロイの完了を 40 分待っても確認できませんでした。完了後にこの run を再実行してください"
+              exit 1
+            fi
+            echo "デプロイの完了を待っています（未完了: ${running}）"
+            sleep 15
+          done
 
       - name: Plan (save to file)
         env:
